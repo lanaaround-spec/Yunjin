@@ -8,11 +8,11 @@ import {
   AttachmentBuilder,
   EmbedBuilder,
 } from "discord.js";
-import { supabase } from "../../../utils/supabase";
-import { getOrCreateUser, updateUser } from "../../../utils/economy";
-import { mergeCards } from "../../../utils/cards";
-import { EMOJIS, COOLDOWNS } from "../../../config";
-import { Card } from "../../../types";
+import { supabase } from "../../utils/supabase";
+import { getOrCreateUser, updateUser } from "../../utils/economy";
+import { mergeCards } from "../../utils/cards";
+import { EMOJIS, COOLDOWNS } from "../../config";
+import type { Card } from "../../types";
 
 export const data = new SlashCommandBuilder()
   .setName("drop")

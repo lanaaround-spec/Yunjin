@@ -1,6 +1,6 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from "discord.js";
-import { getOrCreateUser, updateUser } from "../../../utils/economy";
-import { EMOJIS, COOLDOWNS } from "../../../config";
+import { getOrCreateUser, updateUser } from "../../utils/economy";
+import { EMOJIS, COOLDOWNS } from "../../config";
 
 export const data = new SlashCommandBuilder()
   .setName("pick")

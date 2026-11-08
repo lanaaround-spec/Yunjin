@@ -1,8 +1,8 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from "discord.js";
-import { getOrCreateUser, updateUser } from "../../../utils/economy";
-import { supabase } from "../../../utils/supabase";
-import { EMOJIS, COOLDOWNS } from "../../../config";
-import { Card } from "../../../types";
+import { getOrCreateUser, updateUser } from "../../utils/economy";
+import { supabase } from "../../utils/supabase";
+import { EMOJIS, COOLDOWNS } from "../../config";
+import type { Card } from "../../types";
 
 export const data = new SlashCommandBuilder()
   .setName("daily")
@@ -46,10 +46,9 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     .eq("droppable", true);
 
   let cardMsg = "No cards available yet.";
-  let chosenCard: Card | null = null;
 
   if (cards && cards.length > 0) {
-    chosenCard = cards[Math.floor(Math.random() * cards.length)];
+    const chosenCard = cards[Math.floor(Math.random() * cards.length)] as Card;
 
     // Add to inventory
     const { data: existing } = await supabase

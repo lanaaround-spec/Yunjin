@@ -1,6 +1,6 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits } from "discord.js";
-import { supabase } from "../../../utils/supabase";
-import { config, EMOJIS } from "../../../config";
+import { supabase } from "../../utils/supabase";
+import { config, EMOJIS } from "../../config";
 
 export const data = new SlashCommandBuilder()
   .setName("addcard")
