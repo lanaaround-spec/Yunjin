@@ -7,7 +7,8 @@ export const data = new SlashCommandBuilder()
   .setDescription("Register yourself and start collecting cards!");
 
 export async function execute(interaction: ChatInputCommandInteraction) {
-  const user = await getOrCreateUser(interaction.user.id);
+  await interaction.deferReply();
+  await getOrCreateUser(interaction.user.id);
 
   const embed = new EmbedBuilder()
     .setColor(0xff6b81)
@@ -20,5 +21,5 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     .setThumbnail(interaction.user.displayAvatarURL())
     .setFooter({ text: "Were excited to have you here!" });
 
-  await interaction.reply({ embeds: [embed] });
+  await interaction.editReply({ embeds: [embed] });
 }
