@@ -6,6 +6,7 @@ import {
   Collection,
   Events,
   GatewayIntentBits,
+  MessageFlags,
 } from "discord.js";
 import { config } from "./config";
 import { registerReadyEvent } from "./events/ready";
@@ -14,6 +15,27 @@ type BotCommand = {
   data: { name: string };
   execute: (interaction: ChatInputCommandInteraction) => Promise<unknown>;
 };
+
+function describeError(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+
+  if (error && typeof error === "object") {
+    const candidate = error as { message?: unknown; code?: unknown };
+    const message =
+      typeof candidate.message === "string" ? candidate.message.trim() : "";
+    const code =
+      typeof candidate.code === "string" || typeof candidate.code === "number"
+        ? String(candidate.code)
+        : "";
+
+    if (message && code) return `${message} (code ${code})`;
+    if (message) return message;
+    if (code) return `Error code ${code}`;
+  }
+
+  return "Unknown error";
+}
 
 function loadCommands(): Collection<string, BotCommand> {
   const commands = new Collection<string, BotCommand>();
@@ -57,7 +79,7 @@ async function handleInteraction(
   if (!command) {
     await interaction.reply({
       content: "That command is not available right now.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -65,13 +87,13 @@ async function handleInteraction(
   try {
     await command.execute(interaction);
   } catch (error) {
-    const detail = error instanceof Error ? error.message : "Unknown error";
+    const detail = describeError(error);
     console.error(`Command /${interaction.commandName} failed: ${detail}`);
 
     const response = {
       content: "Something went wrong while running that command.",
-      ephemeral: true,
-    };
+      flags: MessageFlags.Ephemeral,
+    } as const;
 
     if (interaction.deferred || interaction.replied) {
       await interaction.followUp(response);
@@ -99,7 +121,7 @@ function startBot(): void {
   });
 
   void client.login(config.token).catch((error: unknown) => {
-    const detail = error instanceof Error ? error.message : "Unknown error";
+    const detail = describeError(error);
     console.error(`Discord login failed: ${detail}`);
     process.exitCode = 1;
   });
@@ -108,7 +130,7 @@ function startBot(): void {
 try {
   startBot();
 } catch (error) {
-  const detail = error instanceof Error ? error.message : "Unknown error";
+  const detail = describeError(error);
   console.error(`Bot startup failed: ${detail}`);
   process.exitCode = 1;
 }
