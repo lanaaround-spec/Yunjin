@@ -1,5 +1,5 @@
 import { supabase } from "./supabase";
-import { User } from "../types";
+import type { User } from "../types";
 
 export async function getOrCreateUser(userId: string): Promise<User> {
   const { data, error } = await supabase

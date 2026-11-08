@@ -1,5 +1,5 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from "discord.js";
-import { getOrCreateUser } from "../../../utils/economy";
+import { getOrCreateUser } from "../../utils/economy";
 import { EMOJIS } from "../../config";
 
 export const data = new SlashCommandBuilder()

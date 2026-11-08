@@ -1,5 +1,5 @@
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { Card } from "../types";
+import type { Card } from "../types";
 
 const CARD_WIDTH = 280;
 const CARD_HEIGHT = 400;
