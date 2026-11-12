@@ -6,8 +6,9 @@ export async function getOrCreateUser(userId: string): Promise<User> {
     .from("users")
     .select("*")
     .eq("id", userId)
-    .single();
+    .maybeSingle();
 
+  if (error) throw error;
   if (data) return data as User;
 
   const { data: newUser, error: insertError } = await supabase
