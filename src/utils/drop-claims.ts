@@ -222,6 +222,22 @@ export async function handleSharedDropClaim(
       console.error("Could not save shared-drop cooldown:", errorText(error));
     }
 
+    if (areAllCardsClaimed(reservedMessage.components)) {
+      const resultsEmbed = buildDropResultsEmbed(
+        claimedEmbed.toJSON(),
+        reservedMessage.components,
+        false,
+      );
+      await reservedMessage
+        .edit({
+          embeds: [...reservedMessage.embeds.map((embed) => EmbedBuilder.from(embed)), resultsEmbed],
+          attachments: retainedAttachments(reservedMessage),
+        })
+        .catch((error) => {
+          console.error("Could not post shared-drop results:", errorText(error));
+        });
+    }
+
     const rewardEmbed = new EmbedBuilder()
       .setColor(0xff6b81)
       .setTitle(`${EMOJIS.strawberryA1} You claimed a card!`)
@@ -411,9 +427,19 @@ async function markDropExpired(
     "This drop expired after five minutes. Cards already claimed stay with their owners.",
   );
 
+  const expiredRows = cloneButtonRows(message, {
+    state: "expire",
+    createdAtMs,
+  });
+  const resultsEmbed = buildDropResultsEmbed(
+    expiredEmbed.toJSON(),
+    message.components,
+    true,
+  );
+
   await message.edit({
-    components: cloneButtonRows(message, { state: "expire", createdAtMs }),
-    embeds: [expiredEmbed],
+    components: expiredRows,
+    embeds: [expiredEmbed, resultsEmbed],
     attachments: retainedAttachments(message),
   });
 }
@@ -454,6 +480,67 @@ function buildClaimedEmbed(
   );
 
   return embed;
+}
+
+function areAllCardsClaimed(components: Message["components"]): boolean {
+  const claimedSlots = new Set<number>();
+
+  for (const row of components) {
+    if (row.type !== ComponentType.ActionRow) continue;
+    for (const component of row.components) {
+      if (component.type !== ComponentType.Button || !component.customId) continue;
+      const parsed = parseDropButton(component.customId);
+      if (parsed?.state === "claimed") claimedSlots.add(parsed.slot);
+    }
+  }
+
+  return claimedSlots.size === 3;
+}
+
+function buildDropResultsEmbed(
+  source: {
+    fields?: readonly {
+      name: string;
+      value: string;
+      inline?: boolean | null;
+    }[];
+  },
+  components: Message["components"],
+  expired: boolean,
+): EmbedBuilder {
+  const claimers = new Map<number, string>();
+  for (const row of components) {
+    if (row.type !== ComponentType.ActionRow) continue;
+    for (const component of row.components) {
+      if (component.type !== ComponentType.Button || !component.customId) continue;
+      const parsed = parseDropButton(component.customId);
+      if (parsed?.state === "claimed") claimers.set(parsed.slot, parsed.userId);
+    }
+  }
+
+  const fields = (source.fields ?? []).map((field, slot) => {
+    const userId = claimers.get(slot);
+    const status = userId
+      ? `Claimed by <@${userId}>`
+      : expired
+        ? "Not claimed before timeout"
+        : "Not claimed";
+    return {
+      name: field.name,
+      value: field.value.replace(/Status: [^\n]*/, `Status: ${status}`),
+      inline: field.inline ?? false,
+    };
+  });
+
+  return new EmbedBuilder()
+    .setColor(0xff6b81)
+    .setTitle(expired ? "Drop Results" : "All Cards Claimed!")
+    .setDescription(
+      expired
+        ? "The five-minute drop has ended. Here is who claimed each card."
+        : "All three cards were claimed. Here are the results.",
+    )
+    .setFields(fields);
 }
 
 async function addCardToInventory(userId: string, cardCode: string): Promise<void> {
