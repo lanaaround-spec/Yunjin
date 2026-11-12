@@ -6,7 +6,7 @@ export const config = {
   clientId: process.env.CLIENT_ID!,
   supabaseUrl: process.env.SUPABASE_URL!,
   supabaseKey: process.env.SUPABASE_KEY!,
-  owners: (process.env.OWNER_IDS || "").split(",").filter(Boolean),
+  staffRoleId: "1568041686796341299",
 };
 
 export const EMOJIS = {
