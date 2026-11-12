@@ -99,7 +99,7 @@ export async function handleSharedDropClaim(
   if (!selected || selected.state !== "open") {
     await interaction.editReply(
       selected?.state === "expired"
-        ? "This drop expired after five minutes."
+        ? "This drop expired after 30 seconds."
         : "This card is no longer available.",
     );
     return;
@@ -118,7 +118,7 @@ export async function handleSharedDropClaim(
     const message = await interaction.message.fetch();
     if (Date.now() >= selected.createdAtMs + DROP_EXPIRY_MS) {
       await markDropExpired(message, selected.createdAtMs);
-      await interaction.editReply("This drop expired after five minutes.");
+      await interaction.editReply("This drop expired after 30 seconds.");
       return;
     }
 
@@ -424,7 +424,7 @@ async function markDropExpired(
     })),
   );
   expiredEmbed.setDescription(
-    "This drop expired after five minutes. Cards already claimed stay with their owners.",
+    "This drop expired after 30 seconds. Cards already claimed stay with their owners.",
   );
 
   const expiredRows = cloneButtonRows(message, {
@@ -537,7 +537,7 @@ function buildDropResultsEmbed(
     .setTitle(expired ? "Drop Results" : "All Cards Claimed!")
     .setDescription(
       expired
-        ? "The five-minute drop has ended. Here is who claimed each card."
+        ? "The 30-second drop has ended. Here is who claimed each card."
         : "All three cards were claimed. Here are the results.",
     )
     .setFields(fields);
