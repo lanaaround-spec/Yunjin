@@ -228,11 +228,7 @@ export async function handleSharedDropClaim(
         reservedMessage.components,
         false,
       );
-      await reservedMessage
-        .edit({
-          embeds: [...reservedMessage.embeds.map((embed) => EmbedBuilder.from(embed)), resultsEmbed],
-          attachments: retainedAttachments(reservedMessage),
-        })
+      await closeDropWithResults(reservedMessage, claimedEmbed, resultsEmbed)
         .catch((error) => {
           console.error("Could not post shared-drop results:", errorText(error));
         });
@@ -427,25 +423,33 @@ async function markDropExpired(
     "This drop expired after 30 seconds. Cards already claimed stay with their owners.",
   );
 
-  const expiredRows = cloneButtonRows(message, {
-    state: "expire",
-    createdAtMs,
-  });
   const resultsEmbed = buildDropResultsEmbed(
     expiredEmbed.toJSON(),
     message.components,
     true,
   );
 
-  await message.edit({
-    components: expiredRows,
-    embeds: [expiredEmbed, resultsEmbed],
-    attachments: retainedAttachments(message),
-  });
+  await closeDropWithResults(message, expiredEmbed, resultsEmbed);
 }
 
 function retainedAttachments(message: Message) {
   return message.attachments.map((attachment) => ({ id: attachment.id }));
+}
+
+async function closeDropWithResults(
+  message: Message,
+  finalDropEmbed: EmbedBuilder,
+  resultsEmbed: EmbedBuilder,
+): Promise<void> {
+  const closedMessage = await message.edit({
+    components: [],
+    embeds: [finalDropEmbed],
+    attachments: retainedAttachments(message),
+  });
+  await closedMessage.reply({
+    embeds: [resultsEmbed],
+    allowedMentions: { parse: [] },
+  });
 }
 
 function buildClaimedEmbed(
