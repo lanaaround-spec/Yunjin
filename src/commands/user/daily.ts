@@ -46,9 +46,10 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     .eq("droppable", true);
 
   let cardMsg = "No cards available yet.";
+  let chosenCard: Card | null = null;
 
   if (cards && cards.length > 0) {
-    const chosenCard = cards[Math.floor(Math.random() * cards.length)] as Card;
+    chosenCard = cards[Math.floor(Math.random() * cards.length)];
 
     // Add to inventory
     const { data: existing } = await supabase

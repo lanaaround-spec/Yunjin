@@ -15,14 +15,10 @@ export const data = new SlashCommandBuilder()
   .addStringOption((opt) =>
     opt.setName("group").setDescription("Group name").setRequired(true)
   )
-  .addStringOption((opt) =>
-    opt.setName("rarity").setDescription("Rarity").setRequired(true)
-      .addChoices(
-        { name: "Common", value: "Common" },
-        { name: "Rare", value: "Rare" },
-        { name: "Epic", value: "Epic" },
-        { name: "Legendary", value: "Legendary" }
-      )
+  .addIntegerOption((opt) =>
+    opt.setName("rarity").setDescription("Rarity level (1–5)").setRequired(true)
+      .setMinValue(1)
+      .setMaxValue(5)
   )
   .addStringOption((opt) =>
     opt.setName("image_url").setDescription("Direct image URL").setRequired(true)
@@ -48,7 +44,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   const card_code = interaction.options.getString("card_code", true);
   const idol = interaction.options.getString("idol", true);
   const group = interaction.options.getString("group", true);
-  const rarity = interaction.options.getString("rarity", true);
+  const rarity = interaction.options.getInteger("rarity", true);
   const image_url = interaction.options.getString("image_url", true);
   const era = interaction.options.getString("era");
   const designer = interaction.options.getString("designer");

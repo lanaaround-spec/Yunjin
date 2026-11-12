@@ -3,7 +3,7 @@ export interface Card {
   idol: string;
   group: string;
   era: string | null;
-  rarity: string;
+  rarity: number;
   image_url: string;
   designer: string | null;
   droppable: boolean;
