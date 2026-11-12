@@ -10,6 +10,7 @@ import {
 } from "discord.js";
 import { config } from "./config";
 import { registerReadyEvent } from "./events/ready";
+import { handleSharedDropClaim } from "./utils/drop-claims";
 
 type BotCommand = {
   data: { name: string };
@@ -116,6 +117,26 @@ function startBot(): void {
   registerReadyEvent(client);
 
   client.on(Events.InteractionCreate, async (interaction) => {
+    if (interaction.isButton() && interaction.customId.startsWith("shared_drop:")) {
+      try {
+        await handleSharedDropClaim(interaction);
+      } catch (error) {
+        const detail = describeError(error);
+        console.error(`Shared drop claim failed: ${detail}`);
+        const response = {
+          content: "The claim could not be completed. Please try again.",
+          flags: MessageFlags.Ephemeral,
+        } as const;
+
+        if (interaction.deferred || interaction.replied) {
+          await interaction.followUp(response).catch(() => {});
+        } else {
+          await interaction.reply(response).catch(() => {});
+        }
+      }
+      return;
+    }
+
     if (!interaction.isChatInputCommand()) return;
     await handleInteraction(interaction, commands);
   });

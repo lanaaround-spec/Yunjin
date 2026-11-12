@@ -16,6 +16,7 @@ export const EMOJIS = {
   strawberryA3: "<a:002_strawberry:1568065512477433977>",
   strawberryA4: "<a:002_strawberry:1568065508971127016>",
   strawberryA5: "<a:002_strawberry:1568018615775793173>",
+  rarity: "<:002_strawberry:1570251813922545664>",
   blank: "<:000_blank:1568041135006556201>",
 };
 

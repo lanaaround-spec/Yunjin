@@ -2,6 +2,7 @@ import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from "
 import { getOrCreateUser, updateUser } from "../../utils/economy";
 import { supabase } from "../../utils/supabase";
 import { EMOJIS, COOLDOWNS } from "../../config";
+import { formatRarity } from "../../utils/rarity";
 import type { Card } from "../../types";
 
 export const data = new SlashCommandBuilder()
@@ -45,18 +46,20 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     .select("*")
     .eq("droppable", true);
 
+  const chosenCard =
+    cards && cards.length > 0
+      ? (cards[Math.floor(Math.random() * cards.length)] as Card)
+      : null;
   let cardMsg = "No cards available yet.";
 
-  if (cards && cards.length > 0) {
-    const chosenCard = cards[Math.floor(Math.random() * cards.length)] as Card;
-
+  if (chosenCard) {
     // Add to inventory
     const { data: existing } = await supabase
       .from("inventory")
       .select("*")
       .eq("user_id", user.id)
       .eq("card_code", chosenCard.card_code)
-      .single();
+      .maybeSingle();
 
     if (existing) {
       await supabase
@@ -71,7 +74,9 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       });
     }
 
-    cardMsg = `**${chosenCard.idol}** (\`${chosenCard.card_code}\`)`;
+    cardMsg =
+      `**${chosenCard.idol}** (\`${chosenCard.card_code}\`)\n` +
+      `Rarity: ${formatRarity(chosenCard.rarity)}`;
   }
 
   // Update user
@@ -90,6 +95,8 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       `Current streak: **${newStreak}** day${newStreak > 1 ? "s" : ""}`
     )
     .setFooter({ text: `New balance: ${(user.berries + berriesReward).toLocaleString()} berries` });
+
+  if (chosenCard) embed.setImage(chosenCard.image_url);
 
   await interaction.editReply({ embeds: [embed] });
 }
