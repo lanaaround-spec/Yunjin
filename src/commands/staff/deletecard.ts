@@ -1,17 +1,17 @@
-import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits } from "discord.js";
+import { SlashCommandBuilder, ChatInputCommandInteraction } from "discord.js";
 import { supabase } from "../../utils/supabase";
-import { config, EMOJIS } from "../../config";
+import { EMOJIS } from "../../config";
+import { hasStaffRole } from "../../utils/permissions";
 
 export const data = new SlashCommandBuilder()
   .setName("deletecard")
   .setDescription("Delete a card from the database (Staff only)")
-  .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
   .addStringOption((opt) =>
     opt.setName("card_code").setDescription("Card code to delete").setRequired(true)
   );
 
 export async function execute(interaction: ChatInputCommandInteraction) {
-  if (!config.owners.includes(interaction.user.id)) {
+  if (!hasStaffRole(interaction)) {
     return interaction.reply({
       content: `${EMOJIS.strawberry} You don't have permission to use this command.`,
       ephemeral: true,
