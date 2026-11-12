@@ -14,8 +14,7 @@ export async function mergeCards(cards: Card[]): Promise<Buffer> {
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext("2d");
 
-  ctx.fillStyle = "#1a1a1e";
-  ctx.fillRect(0, 0, width, height);
+  ctx.clearRect(0, 0, width, height);
 
   for (let i = 0; i < count; i++) {
     const card = cards[i];
@@ -35,9 +34,10 @@ export async function mergeCards(cards: Card[]): Promise<Buffer> {
       roundRect(ctx, x, y, CARD_WIDTH, CARD_HEIGHT, 16);
       ctx.stroke();
     } catch {
-      ctx.fillStyle = "#2a2a2e";
+      ctx.strokeStyle = "rgba(255,255,255,0.18)";
+      ctx.lineWidth = 2;
       roundRect(ctx, x, y, CARD_WIDTH, CARD_HEIGHT, 16);
-      ctx.fill();
+      ctx.stroke();
     }
   }
 

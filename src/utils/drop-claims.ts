@@ -419,11 +419,7 @@ async function markDropExpired(
 }
 
 function retainedAttachments(message: Message) {
-  return message.attachments.map((attachment) => ({
-    id: attachment.id,
-    filename: attachment.name ?? undefined,
-    description: attachment.description ?? undefined,
-  }));
+  return message.attachments.map((attachment) => ({ id: attachment.id }));
 }
 
 function buildClaimedEmbed(
