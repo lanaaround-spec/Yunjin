@@ -27,3 +27,5 @@ export const COOLDOWNS = {
   daily: 24 * 60 * 60 * 1000, // 24 hours
   weekly: 7 * 24 * 60 * 60 * 1000, // 7 days
 };
+
+export const DROP_EXPIRY_MS = 5 * 60 * 1000;

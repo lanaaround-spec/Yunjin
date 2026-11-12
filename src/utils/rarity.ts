@@ -7,5 +7,5 @@ export function formatRarity(rarity: Card["rarity"]): string {
     return `${EMOJIS.rarity} Unknown`;
   }
 
-  return `${EMOJIS.rarity} **${level}/5**`;
+  return `${EMOJIS.rarity.repeat(level)} **${level}/5**`;
 }

@@ -8,7 +8,10 @@ import {
 import { supabase } from "../../utils/supabase";
 import { getOrCreateUser, updateUser } from "../../utils/economy";
 import { mergeCards } from "../../utils/cards";
-import { buildSharedDropRow } from "../../utils/drop-claims";
+import {
+  buildSharedDropRow,
+  scheduleSharedDropExpiry,
+} from "../../utils/drop-claims";
 import { formatRarity } from "../../utils/rarity";
 import { EMOJIS, COOLDOWNS } from "../../config";
 import type { Card } from "../../types";
@@ -64,6 +67,9 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
   }
   const dropped = shuffled.slice(0, 3);
+  const attachment = new AttachmentBuilder(await mergeCards(dropped), {
+    name: "drop.png",
+  });
   const createdAtMs = Date.now();
 
   let row;
@@ -79,13 +85,9 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     });
   }
 
-  const attachment = new AttachmentBuilder(await mergeCards(dropped), {
-    name: "drop.png",
-  });
-
   const embed = new EmbedBuilder()
     .setColor(0xff6b81)
-    .setTitle(`${EMOJIS.strawberryA1} Shared Card Drop!`)
+    .setTitle(`${EMOJIS.strawberryA1} ${interaction.user.username}'s Drop!`)
     .setDescription(
       "Anyone in the server can claim one card. This drop stays open until all three are claimed.",
     )
@@ -102,11 +104,13 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     .setImage("attachment://drop.png")
     .setFooter({ text: `Started by ${interaction.user.username}` });
 
-  await interaction.editReply({
+  const dropMessage = await interaction.editReply({
     embeds: [embed],
     files: [attachment],
     components: [row],
   });
+
+  scheduleSharedDropExpiry(dropMessage, createdAtMs);
 
   await updateUser(userId, { last_drop: new Date(createdAtMs).toISOString() }).catch((error) => {
     console.error(

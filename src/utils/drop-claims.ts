@@ -8,7 +8,7 @@ import {
   Message,
   MessageFlags,
 } from "discord.js";
-import { COOLDOWNS, EMOJIS } from "../config";
+import { COOLDOWNS, DROP_EXPIRY_MS, EMOJIS } from "../config";
 import type { Card } from "../types";
 import { getOrCreateUser, updateUser } from "./economy";
 import { supabase } from "./supabase";
@@ -28,7 +28,23 @@ type DropButton =
       userId: string;
       creatorId: string;
       createdAtMs: number;
+    }
+  | {
+      state: "expired";
+      slot: number;
+      creatorId: string;
+      createdAtMs: number;
     };
+
+type DropButtonUpdate =
+  | {
+      state: "claim";
+      slot: number;
+      userId: string;
+      creatorId: string;
+      createdAtMs: number;
+    }
+  | { state: "expire"; createdAtMs: number };
 
 const busyMessages = new Set<string>();
 const busyUsers = new Set<string>();
@@ -55,6 +71,17 @@ export function buildSharedDropRow(
   return new ActionRowBuilder<ButtonBuilder>().addComponents(buttons);
 }
 
+export function scheduleSharedDropExpiry(
+  message: Message,
+  createdAtMs: number,
+): void {
+  const delay = Math.max(createdAtMs + DROP_EXPIRY_MS - Date.now(), 0);
+  const timer = setTimeout(() => {
+    void expireSharedDrop(message, createdAtMs);
+  }, delay);
+  timer.unref?.();
+}
+
 export async function handleSharedDropClaim(
   interaction: ButtonInteraction,
 ): Promise<void> {
@@ -70,7 +97,11 @@ export async function handleSharedDropClaim(
 
   const selected = parseDropButton(interaction.customId);
   if (!selected || selected.state !== "open") {
-    await interaction.editReply("This card is no longer available.");
+    await interaction.editReply(
+      selected?.state === "expired"
+        ? "This drop expired after five minutes."
+        : "This card is no longer available.",
+    );
     return;
   }
 
@@ -85,6 +116,12 @@ export async function handleSharedDropClaim(
 
   try {
     const message = await interaction.message.fetch();
+    if (Date.now() >= selected.createdAtMs + DROP_EXPIRY_MS) {
+      await markDropExpired(message, selected.createdAtMs);
+      await interaction.editReply("This drop expired after five minutes.");
+      return;
+    }
+
     const buttons = message.components.flatMap((row) => {
       if (row.type !== ComponentType.ActionRow) return [];
       return row.components.filter(
@@ -141,6 +178,7 @@ export async function handleSharedDropClaim(
     const originalRows = cloneButtonRows(message);
     const originalEmbeds = message.embeds.map((embed) => EmbedBuilder.from(embed));
     const claimedRows = cloneButtonRows(message, {
+      state: "claim",
       slot: selected.slot,
       userId: interaction.user.id,
       creatorId: selected.creatorId,
@@ -246,17 +284,26 @@ function parseDropButton(customId: string): DropButton | null {
     };
   }
 
+  if (parts[1] === "expired" && parts.length === 5) {
+    const slot = Number(parts[2]);
+    const createdAtMs = Number(parts[4]);
+    if (
+      !Number.isInteger(slot) ||
+      slot < 0 ||
+      slot > 2 ||
+      !Number.isSafeInteger(createdAtMs)
+    ) {
+      return null;
+    }
+    return { state: "expired", slot, creatorId: parts[3], createdAtMs };
+  }
+
   return null;
 }
 
 function cloneButtonRows(
   message: Message,
-  claim?: {
-    slot: number;
-    userId: string;
-    creatorId: string;
-    createdAtMs: number;
-  },
+  update?: DropButtonUpdate,
 ): ActionRowBuilder<ButtonBuilder>[] {
   const rows: ActionRowBuilder<ButtonBuilder>[] = [];
 
@@ -271,12 +318,25 @@ function cloneButtonRows(
       const parsed = component.customId
         ? parseDropButton(component.customId)
         : null;
-      if (claim && parsed?.state === "open" && parsed.slot === claim.slot) {
+      if (
+        update?.state === "claim" &&
+        parsed?.state === "open" &&
+        parsed.slot === update.slot
+      ) {
+        button
+          .setCustomId(`shared_drop:claimed:${update.slot}:${update.userId}:${update.creatorId}:${update.createdAtMs}`)
+          .setLabel(`Claimed #${update.slot + 1}`)
+          .setDisabled(true);
+      } else if (
+        update?.state === "expire" &&
+        parsed?.state === "open" &&
+        parsed.createdAtMs === update.createdAtMs
+      ) {
         button
           .setCustomId(
-            `shared_drop:claimed:${claim.slot}:${claim.userId}:${claim.creatorId}:${claim.createdAtMs}`,
+            `shared_drop:expired:${parsed.slot}:${parsed.creatorId}:${parsed.createdAtMs}`,
           )
-          .setLabel(`Claimed #${claim.slot + 1}`)
+          .setLabel(`Expired #${parsed.slot + 1}`)
           .setDisabled(true);
       }
       buttons.push(button);
@@ -288,6 +348,74 @@ function cloneButtonRows(
   }
 
   return rows;
+}
+
+async function expireSharedDrop(
+  message: Message,
+  createdAtMs: number,
+): Promise<void> {
+  const remaining = createdAtMs + DROP_EXPIRY_MS - Date.now();
+  if (remaining > 0) {
+    scheduleSharedDropExpiry(message, createdAtMs);
+    return;
+  }
+
+  if (busyMessages.has(message.id)) {
+    const retry = setTimeout(() => {
+      void expireSharedDrop(message, createdAtMs);
+    }, 500);
+    retry.unref?.();
+    return;
+  }
+
+  busyMessages.add(message.id);
+  try {
+    const latest = await message.fetch();
+    const hasOpenCards = latest.components.some((row) => {
+      if (row.type !== ComponentType.ActionRow) return false;
+      return row.components.some((component) => {
+        if (component.type !== ComponentType.Button || !component.customId) {
+          return false;
+        }
+        const parsed = parseDropButton(component.customId);
+        return (
+          parsed?.state === "open" && parsed.createdAtMs === createdAtMs
+        );
+      });
+    });
+    if (!hasOpenCards) return;
+
+    await markDropExpired(latest, createdAtMs);
+  } catch (error) {
+    console.error("Could not expire a shared drop:", errorText(error));
+  } finally {
+    busyMessages.delete(message.id);
+  }
+}
+
+async function markDropExpired(
+  message: Message,
+  createdAtMs: number,
+): Promise<void> {
+  const embed = message.embeds[0];
+  if (!embed) return;
+
+  const expiredEmbed = EmbedBuilder.from(embed);
+  expiredEmbed.setFields(
+    (embed.fields ?? []).map((field) => ({
+      ...field,
+      value: field.value.replace("Status: Available", "Status: Expired"),
+    })),
+  );
+  expiredEmbed.setDescription(
+    "This drop expired after five minutes. Cards already claimed stay with their owners.",
+  );
+
+  await message.edit({
+    components: cloneButtonRows(message, { state: "expire", createdAtMs }),
+    embeds: [expiredEmbed],
+    attachments: retainedAttachments(message),
+  });
 }
 
 function retainedAttachments(message: Message) {
