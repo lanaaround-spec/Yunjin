@@ -2,11 +2,19 @@ import {
   SlashCommandBuilder,
   ChatInputCommandInteraction,
   EmbedBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ComponentType,
+  AttachmentBuilder,
 } from "discord.js";
 import { supabase } from "../../utils/supabase";
 import { getOrCreateUser } from "../../utils/economy";
+import { mergeCards } from "../../utils/cards";
 import { EMOJIS } from "../../config";
-import { formatRarity } from "../../utils/rarity";
+import { Card } from "../../types";
+
+const CARDS_PER_PAGE = 5;
 
 export const data = new SlashCommandBuilder()
   .setName("inventory")
@@ -17,10 +25,8 @@ export const data = new SlashCommandBuilder()
   .addStringOption((opt) =>
     opt.setName("group").setDescription("Filter by group").setRequired(false)
   )
-  .addIntegerOption((opt) =>
-    opt.setName("rarity").setDescription("Filter by rarity level (1–5)").setRequired(false)
-      .setMinValue(1)
-      .setMaxValue(5)
+  .addStringOption((opt) =>
+    opt.setName("rarity").setDescription("Filter by rarity").setRequired(false)
   )
   .addUserOption((opt) =>
     opt.setName("user").setDescription("View another user's inventory").setRequired(false)
@@ -30,15 +36,16 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   const target = interaction.options.getUser("user") || interaction.user;
   const idolFilter = interaction.options.getString("idol");
   const groupFilter = interaction.options.getString("group");
-  const rarityFilter = interaction.options.getInteger("rarity");
+  const rarityFilter = interaction.options.getString("rarity");
 
-  await getOrCreateUser(target.id); // ensure user exists
+  await getOrCreateUser(target.id);
+  await interaction.deferReply();
 
-  // Get inventory with card details
-  let query = supabase
+  const { data: inv, error } = await supabase
     .from("inventory")
     .select(`
       quantity,
+      card_code,
       cards (
         card_code,
         idol,
@@ -50,17 +57,17 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     `)
     .eq("user_id", target.id);
 
-  const { data: inv, error } = await query;
-
   if (error || !inv || inv.length === 0) {
-    return interaction.reply({
-      content: `${EMOJIS.strawberry} ${target.id === interaction.user.id ? "Your" : `${target.username}'s`} inventory is empty.`,
-      ephemeral: true,
+    return interaction.editReply({
+      content: `${EMOJIS.strawberry} ${
+        target.id === interaction.user.id ? "Your" : `${target.username}'s`
+      } inventory is empty.`,
     });
   }
 
   // Filter
   let filtered = inv.filter((item: any) => item.cards);
+
   if (idolFilter) {
     filtered = filtered.filter((item: any) =>
       item.cards.idol.toLowerCase().includes(idolFilter.toLowerCase())
@@ -72,44 +79,123 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     );
   }
   if (rarityFilter) {
-    filtered = filtered.filter((item: any) =>
-      Number(item.cards.rarity) === rarityFilter
+    filtered = filtered.filter(
+      (item: any) => item.cards.rarity.toLowerCase() === rarityFilter.toLowerCase()
     );
   }
 
   if (filtered.length === 0) {
-    return interaction.reply({
+    return interaction.editReply({
       content: `${EMOJIS.strawberry} No cards match your filters.`,
-      ephemeral: true,
     });
   }
 
-  // Sort by rarity then idol
+  // Sort by rarity (5 → 1), then by idol name
   filtered.sort((a: any, b: any) => {
-    const rA = Number(a.cards.rarity) || 0;
-    const rB = Number(b.cards.rarity) || 0;
+    const rA = parseInt(a.cards.rarity) || 0;
+    const rB = parseInt(b.cards.rarity) || 0;
     if (rB !== rA) return rB - rA;
     return a.cards.idol.localeCompare(b.cards.idol);
   });
 
   const totalCards = filtered.reduce((sum: number, item: any) => sum + item.quantity, 0);
-  const uniqueCards = filtered.length;
+  const totalPages = Math.ceil(filtered.length / CARDS_PER_PAGE);
+  let currentPage = 0;
 
-  const lines = filtered.slice(0, 20).map((item: any) => {
-    const c = item.cards;
-    return `**${c.idol}** \`${c.card_code}\` ×${item.quantity} • ${formatRarity(c.rarity)}`;
-  });
+  const generatePage = async (page: number) => {
+    const start = page * CARDS_PER_PAGE;
+    const pageItems = filtered.slice(start, start + CARDS_PER_PAGE);
 
-  const embed = new EmbedBuilder()
-    .setColor(0xff6b81)
-    .setAuthor({
-      name: `${target.username}'s Inventory`,
-      iconURL: target.displayAvatarURL(),
-    })
-    .setDescription(lines.join("\n"))
-    .setFooter({
-      text: `Showing ${Math.min(filtered.length, 20)}/${uniqueCards} unique • ${totalCards} total cards`,
+    const lines = pageItems.map((item: any, index: number) => {
+      const c = item.cards;
+      return `**${start + index + 1}.** **${c.idol}** \`${c.card_code}\` ×${item.quantity} • R${c.rarity}`;
     });
 
-  await interaction.reply({ embeds: [embed] });
+    const cardsForImage: Card[] = pageItems.map((item: any) => item.cards);
+
+    const embed = new EmbedBuilder()
+      .setColor(0xff6b81)
+      .setAuthor({
+        name: `${target.username}'s Inventory`,
+        iconURL: target.displayAvatarURL(),
+      })
+      .setDescription(lines.join("\n"))
+      .setFooter({
+        text: `Page ${page + 1}/${totalPages} • ${filtered.length} unique • ${totalCards} total cards`,
+      });
+
+    const files: AttachmentBuilder[] = [];
+
+    if (cardsForImage.length > 0) {
+      try {
+        const buffer = await mergeCards(cardsForImage);
+        const attachment = new AttachmentBuilder(buffer, { name: "inventory.png" });
+        files.push(attachment);
+        embed.setImage("attachment://inventory.png");
+      } catch (err) {
+        console.error("Failed to merge inventory images:", err);
+      }
+    }
+
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId("inv_prev")
+        .setLabel("Previous")
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(page === 0),
+      new ButtonBuilder()
+        .setCustomId("inv_next")
+        .setLabel("Next")
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(page >= totalPages - 1)
+    );
+
+    return {
+      embed,
+      files,
+      components: totalPages > 1 ? [row] : [],
+    };
+  };
+
+  // Send first page
+  const initial = await generatePage(currentPage);
+
+  const message = await interaction.editReply({
+    embeds: [initial.embed],
+    files: initial.files,
+    components: initial.components,
+  });
+
+  if (totalPages <= 1) return;
+
+  // Button collector
+  const collector = message.createMessageComponentCollector({
+    componentType: ComponentType.Button,
+    time: 120_000, // 2 minutes
+    filter: (i) => i.user.id === interaction.user.id,
+  });
+
+  collector.on("collect", async (i) => {
+    if (i.customId === "inv_prev" && currentPage > 0) {
+      currentPage--;
+    } else if (i.customId === "inv_next" && currentPage < totalPages - 1) {
+      currentPage++;
+    } else {
+      return i.deferUpdate();
+    }
+
+    await i.deferUpdate();
+
+    const pageData = await generatePage(currentPage);
+
+    await interaction.editReply({
+      embeds: [pageData.embed],
+      files: pageData.files,
+      components: pageData.components,
+    });
+  });
+
+  collector.on("end", async () => {
+    await interaction.editReply({ components: [] }).catch(() => {});
+  });
 }

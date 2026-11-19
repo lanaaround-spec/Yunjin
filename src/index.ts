@@ -11,6 +11,7 @@ import {
 import { config } from "./config";
 import { registerReadyEvent } from "./events/ready";
 import { handleSharedDropClaim } from "./utils/drop-claims";
+import { startReminderChecker } from "./utils/reminders";
 
 type BotCommand = {
   data: { name: string };
@@ -114,15 +115,20 @@ function startBot(): void {
     intents: [GatewayIntentBits.Guilds],
   });
 
+  // Make client available globally if needed
+  (global as any).client = client;
+
   registerReadyEvent(client);
 
   client.on(Events.InteractionCreate, async (interaction) => {
+    // Shared drop claims
     if (interaction.isButton() && interaction.customId.startsWith("shared_drop:")) {
       try {
         await handleSharedDropClaim(interaction);
       } catch (error) {
         const detail = describeError(error);
         console.error(`Shared drop claim failed: ${detail}`);
+
         const response = {
           content: "The claim could not be completed. Please try again.",
           flags: MessageFlags.Ephemeral,
@@ -137,8 +143,14 @@ function startBot(): void {
       return;
     }
 
+    // Regular slash commands
     if (!interaction.isChatInputCommand()) return;
     await handleInteraction(interaction, commands);
+  });
+
+  client.once(Events.ClientReady, () => {
+    console.log(`Logged in as ${client.user?.tag}`);
+    startReminderChecker(client); // ← Starts the reminder system
   });
 
   void client.login(config.token).catch((error: unknown) => {
