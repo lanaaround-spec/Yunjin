@@ -1,14 +1,3 @@
-export interface Card {
-  card_code: string;
-  idol: string;
-  group: string;
-  era: string | null;
-  rarity: number | string;
-  image_url: string;
-  designer: string | null;
-  droppable: boolean;
-}
-
 export interface User {
   id: string;
   berries: number;
@@ -17,4 +6,27 @@ export interface User {
   last_weekly: string | null;
   last_pick: string | null;
   last_drop: string | null;
+  last_spin?: string | null;
+  last_guess?: string | null;
+  last_monthly?: string | null;
+
+  // Profile
+  bio?: string;
+  favorite_group?: string;
+  profile_color?: string;
+  showcase_1?: string | null;
+  showcase_2?: string | null;
+  showcase_3?: string | null;
+
+  // Reminders
+  remind_drop?: boolean;
+  remind_pick?: boolean;
+  remind_daily?: boolean;
+  remind_weekly?: boolean;
+  remind_monthly?: boolean;
+  last_drop_remind?: string | null;
+  last_pick_remind?: string | null;
+  last_daily_remind?: string | null;
+  last_weekly_remind?: string | null;
+  last_monthly_remind?: string | null;
 }

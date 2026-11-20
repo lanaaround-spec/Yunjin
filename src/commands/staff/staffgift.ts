@@ -1,12 +1,15 @@
-import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits } from "discord.js";
+import {
+  SlashCommandBuilder,
+  ChatInputCommandInteraction,
+} from "discord.js";
 import { supabase } from "../../utils/supabase";
 import { getOrCreateUser } from "../../utils/economy";
-import { config, EMOJIS } from "../../config";
+import { EMOJIS } from "../../config";
+import { hasStaffRole } from "../../utils/permissions";
 
 export const data = new SlashCommandBuilder()
   .setName("staffgift")
   .setDescription("Gift a card to a user (Staff only)")
-  .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
   .addUserOption((opt) =>
     opt.setName("user").setDescription("User to receive the card").setRequired(true)
   )
@@ -14,11 +17,15 @@ export const data = new SlashCommandBuilder()
     opt.setName("card_code").setDescription("Card code to gift").setRequired(true)
   )
   .addIntegerOption((opt) =>
-    opt.setName("amount").setDescription("How many to gift (default 1)").setRequired(false).setMinValue(1)
+    opt
+      .setName("amount")
+      .setDescription("How many to gift (default 1)")
+      .setRequired(false)
+      .setMinValue(1)
   );
 
 export async function execute(interaction: ChatInputCommandInteraction) {
-  if (!config.owners.includes(interaction.user.id)) {
+  if (!hasStaffRole(interaction)) {
     return interaction.reply({
       content: `${EMOJIS.strawberry} You don't have permission to use this command.`,
       ephemeral: true,
@@ -31,7 +38,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
   await getOrCreateUser(target.id);
 
-  // Check card exists
+  // Check if card exists
   const { data: card } = await supabase
     .from("cards")
     .select("idol, card_code")
