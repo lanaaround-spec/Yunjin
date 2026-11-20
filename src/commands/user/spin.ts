@@ -12,7 +12,7 @@ import { getOrCreateUser, updateUser } from "../../utils/economy";
 import { EMOJIS } from "../../config";
 import { Card } from "../../types";
 
-const SPIN_COOLDOWN = 0; // 2.5 days
+const SPIN_COOLDOWN = 0; // set back to 2.5 days later: 2.5 * 24 * 60 * 60 * 1000
 
 export const data = new SlashCommandBuilder()
   .setName("spin")
@@ -142,7 +142,6 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     let resultText = "";
 
     if (mode === "idol") {
-      // Idol Gamble - try to get higher rarity of same idol
       const currentRarity = parseInt(sacrificed.rarity) || 1;
       const { data: higherCards } = await supabase
         .from("cards")
@@ -151,11 +150,10 @@ export async function execute(interaction: ChatInputCommandInteraction) {
         .gt("rarity", currentRarity.toString())
         .eq("droppable", true);
 
-      // Success chance decreases the higher you go
       const successChance = currentRarity >= 4 ? 0.12 : currentRarity === 3 ? 0.22 : 0.35;
 
       if (higherCards && higherCards.length > 0 && Math.random() < successChance) {
-        wonCard = higherCards[Math.floor(Math.random() * higherCards.length)];
+        wonCard = higherCards[Math.floor(Math.random() * higherCards.length)] as Card;
         resultText = `${EMOJIS.strawberryA1} **JACKPOT!** You got a higher rarity **${wonCard.idol}**!`;
       } else {
         resultText = `${EMOJIS.strawberry} The spin failed... your card is gone.`;
@@ -165,17 +163,15 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       const roll = Math.random();
 
       if (roll < 0.45) {
-        // 45% chance to get nothing
         resultText = `${EMOJIS.strawberry} Unlucky... you got nothing.`;
       } else {
-        // Weighted random rarity
         let targetRarity = "1";
         const r = Math.random();
         if (r < 0.45) targetRarity = "1";
         else if (r < 0.75) targetRarity = "2";
         else if (r < 0.90) targetRarity = "3";
         else if (r < 0.97) targetRarity = "4";
-        else targetRarity = "5"; // 3% for rarity 5
+        else targetRarity = "5";
 
         const { data: pool } = await supabase
           .from("cards")
@@ -184,7 +180,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
           .eq("droppable", true);
 
         if (pool && pool.length > 0) {
-          wonCard = pool[Math.floor(Math.random() * pool.length)];
+          wonCard = pool[Math.floor(Math.random() * pool.length)] as Card;
           resultText = `${EMOJIS.strawberryA1} You won **${wonCard.idol}** (Rarity ${wonCard.rarity})!`;
         } else {
           resultText = `${EMOJIS.strawberry} No cards available for that rarity...`;
@@ -238,11 +234,13 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
   collector.on("end", async (collected) => {
     if (collected.size === 0) {
-      await interaction.editReply({
-        content: `${EMOJIS.strawberry} Spin timed out.`,
-        embeds: [],
-        components: [],
-      }).catch(() => {});
+      await interaction
+        .editReply({
+          content: `${EMOJIS.strawberry} Spin timed out.`,
+          embeds: [],
+          components: [],
+        })
+        .catch(() => {});
     }
   });
 }

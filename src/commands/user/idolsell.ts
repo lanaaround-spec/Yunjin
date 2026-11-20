@@ -38,7 +38,10 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     .eq("user_id", userId);
 
   if (!inv?.length) {
-    return interaction.reply({ content: `${EMOJIS.strawberry} Your inventory is empty.`, ephemeral: true });
+    return interaction.reply({
+      content: `${EMOJIS.strawberry} Your inventory is empty.`,
+      ephemeral: true,
+    });
   }
 
   const allowedRarities = raritiesInput ? parseRarities(raritiesInput) : null;
@@ -52,13 +55,16 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   });
 
   if (!toSell.length) {
-    return interaction.reply({ content: `${EMOJIS.strawberry} No matching cards found.`, ephemeral: true });
+    return interaction.reply({
+      content: `${EMOJIS.strawberry} No matching cards found.`,
+      ephemeral: true,
+    });
   }
 
   let totalBerries = 0;
   let totalCards = 0;
 
-  for (const item of toSell) {
+  for (const item of toSell as any[]) {
     const price = SELL_PRICES[item.cards.rarity] || 100;
     totalBerries += price * item.quantity;
     totalCards += item.quantity;
@@ -72,11 +78,13 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     .setTitle(`${EMOJIS.strawberry} Idol Sold!`)
     .setDescription(
       `Sold **${totalCards}** cards of **${idolName}**` +
-      (groupFilter ? `\nGroup filter: ${groupFilter}` : "") +
-      (allowedRarities ? `\nRarities: ${allowedRarities.join(", ")}` : "") +
-      `\n\nReceived: **${totalBerries.toLocaleString()}** berries`
+        (groupFilter ? `\nGroup filter: ${groupFilter}` : "") +
+        (allowedRarities ? `\nRarities: ${allowedRarities.join(", ")}` : "") +
+        `\n\nReceived: **${totalBerries.toLocaleString()}** berries`
     )
-    .setFooter({ text: `New balance: ${(user.berries + totalBerries).toLocaleString()} berries` });
+    .setFooter({
+      text: `New balance: ${(user.berries + totalBerries).toLocaleString()} berries`,
+    });
 
   await interaction.reply({ embeds: [embed] });
 }
