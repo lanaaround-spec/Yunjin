@@ -1,5 +1,6 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { createServer } from "node:http";
 import {
   ChatInputCommandInteraction,
   Client,
@@ -79,10 +80,14 @@ async function handleInteraction(
   const command = commands.get(interaction.commandName);
 
   if (!command) {
-    await interaction.reply({
-      content: "That command is not available right now.",
-      flags: MessageFlags.Ephemeral,
-    });
+    try {
+      await interaction.reply({
+        content: "That command is not available right now.",
+        flags: MessageFlags.Ephemeral,
+      });
+    } catch {
+      // ignore
+    }
     return;
   }
 
@@ -92,15 +97,29 @@ async function handleInteraction(
     const detail = describeError(error);
     console.error(`Command /${interaction.commandName} failed: ${detail}`);
 
-    const response = {
-      content: "Something went wrong while running that command.",
-      flags: MessageFlags.Ephemeral,
-    } as const;
+    // Don't crash on expired / unknown interactions
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      (error as any).code === 10062
+    ) {
+      return;
+    }
 
-    if (interaction.deferred || interaction.replied) {
-      await interaction.followUp(response);
-    } else {
-      await interaction.reply(response);
+    try {
+      const response = {
+        content: "Something went wrong while running that command.",
+        flags: MessageFlags.Ephemeral,
+      } as const;
+
+      if (interaction.deferred || interaction.replied) {
+        await interaction.followUp(response);
+      } else {
+        await interaction.reply(response);
+      }
+    } catch {
+      // Interaction already expired — ignore
     }
   }
 }
@@ -129,15 +148,19 @@ function startBot(): void {
         const detail = describeError(error);
         console.error(`Shared drop claim failed: ${detail}`);
 
-        const response = {
-          content: "The claim could not be completed. Please try again.",
-          flags: MessageFlags.Ephemeral,
-        } as const;
+        try {
+          const response = {
+            content: "The claim could not be completed. Please try again.",
+            flags: MessageFlags.Ephemeral,
+          } as const;
 
-        if (interaction.deferred || interaction.replied) {
-          await interaction.followUp(response).catch(() => {});
-        } else {
-          await interaction.reply(response).catch(() => {});
+          if (interaction.deferred || interaction.replied) {
+            await interaction.followUp(response);
+          } else {
+            await interaction.reply(response);
+          }
+        } catch {
+          // ignore
         }
       }
       return;
@@ -150,7 +173,16 @@ function startBot(): void {
 
   client.once(Events.ClientReady, () => {
     console.log(`Logged in as ${client.user?.tag}`);
-    startReminderChecker(client); // ← Starts the reminder system
+    startReminderChecker(client);
+  });
+
+  // Simple health check server for Render
+  const port = process.env.PORT || 3000;
+  createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "text/plain" });
+    res.end("Bot is running");
+  }).listen(port, () => {
+    console.log(`Health check server listening on port ${port}`);
   });
 
   void client.login(config.token).catch((error: unknown) => {
