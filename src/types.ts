@@ -1,3 +1,14 @@
+export interface Card {
+  card_code: string;
+  idol: string;
+  group: string;
+  era?: string | null;
+  rarity: string;
+  image_url: string;
+  designer?: string | null;
+  droppable: boolean;
+}
+
 export interface User {
   id: string;
   berries: number;
