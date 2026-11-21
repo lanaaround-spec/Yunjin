@@ -13,7 +13,7 @@ import { supabase } from "../../utils/supabase";
 const usersClaiming = new Set<string>();
 
 export const data = new SlashCommandBuilder()
-  .setName("randomcard")
+  .setName("claim")
   .setDescription("Claim one random card (10-minute cooldown)");
 
 export async function execute(interaction: ChatInputCommandInteraction) {
