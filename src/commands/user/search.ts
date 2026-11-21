@@ -77,7 +77,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     const pageCards = cards.slice(start, start + CARDS_PER_PAGE) as Card[];
 
     const lines = pageCards.map((c, index) => {
-      const eraLabel = c.era?.trim() || "Era not set";
+      const eraLabel = c.era?.trim() || "Not set";
       return (
         `**${start + index + 1}.** **${c.idol}** \`${c.card_code}\` • ` +
         `${c.group} • R${c.rarity} • Era: ${eraLabel}`

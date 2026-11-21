@@ -65,22 +65,25 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     });
   }
 
-  // Filter
-  let filtered = inv.filter((item: any) => item.cards);
+  // Normalize the related card, which Supabase may return as an object or array.
+  let filtered = inv.flatMap((item: any) => {
+    const card = Array.isArray(item.cards) ? item.cards[0] : item.cards;
+    return card ? [{ ...item, card: card as Card }] : [];
+  });
 
   if (idolFilter) {
     filtered = filtered.filter((item: any) =>
-      item.cards.idol.toLowerCase().includes(idolFilter.toLowerCase())
+      item.card.idol.toLowerCase().includes(idolFilter.toLowerCase())
     );
   }
   if (groupFilter) {
     filtered = filtered.filter((item: any) =>
-      item.cards.group.toLowerCase().includes(groupFilter.toLowerCase())
+      item.card.group.toLowerCase().includes(groupFilter.toLowerCase())
     );
   }
   if (rarityFilter) {
     filtered = filtered.filter(
-      (item: any) => item.cards.rarity.toLowerCase() === rarityFilter.toLowerCase()
+      (item: any) => item.card.rarity.toLowerCase() === rarityFilter.toLowerCase()
     );
   }
 
@@ -92,10 +95,10 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
   // Sort by rarity (5 → 1), then by idol name
   filtered.sort((a: any, b: any) => {
-    const rA = parseInt(a.cards.rarity) || 0;
-    const rB = parseInt(b.cards.rarity) || 0;
+    const rA = parseInt(a.card.rarity) || 0;
+    const rB = parseInt(b.card.rarity) || 0;
     if (rB !== rA) return rB - rA;
-    return a.cards.idol.localeCompare(b.cards.idol);
+    return a.card.idol.localeCompare(b.card.idol);
   });
 
   const totalCards = filtered.reduce((sum: number, item: any) => sum + item.quantity, 0);
@@ -107,11 +110,15 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     const pageItems = filtered.slice(start, start + CARDS_PER_PAGE);
 
     const lines = pageItems.map((item: any, index: number) => {
-      const c = item.cards;
-      return `**${start + index + 1}.** **${c.idol}** \`${c.card_code}\` ×${item.quantity} • R${c.rarity}`;
+      const c = item.card as Card;
+      const eraLabel = c.era?.trim() || "Not set";
+      return (
+        `**${start + index + 1}.** **${c.idol}** \`${c.card_code}\` ×${item.quantity} ` +
+        `• R${c.rarity} • Era: ${eraLabel}`
+      );
     });
 
-    const cardsForImage: Card[] = pageItems.map((item: any) => item.cards);
+    const cardsForImage: Card[] = pageItems.map((item: any) => item.card);
 
     const embed = new EmbedBuilder()
       .setColor(0xff6b81)

@@ -92,14 +92,18 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       "Anyone in the server can claim one card. This drop stays open until all three are claimed.",
     )
     .setFields(
-      dropped.map((card, index) => ({
-        name: `Card ${index + 1}: ${card.idol}`,
-        value:
-          `Code: \`${card.card_code}\`\n` +
-          `Rarity: ${formatRarity(card.rarity)}\n` +
-          "Status: Available",
-        inline: true,
-      })),
+      dropped.map((card, index) => {
+        const eraLabel = card.era?.trim() || "Not set";
+        return {
+          name: `Card ${index + 1}: ${card.idol}`,
+          value:
+            `Code: \`${card.card_code}\`\n` +
+            `Rarity: ${formatRarity(card.rarity)}\n` +
+            `Era: ${eraLabel}\n` +
+            "Status: Available",
+          inline: true,
+        };
+      }),
     )
     .setImage("attachment://drop.png")
     .setFooter({ text: `Started by ${interaction.user.username}` });
