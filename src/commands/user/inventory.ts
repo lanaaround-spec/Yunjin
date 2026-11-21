@@ -135,7 +135,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
     if (cardsForImage.length > 0) {
       try {
-        const buffer = await mergeCards(cardsForImage);
+        const buffer = await mergeCards(cardsForImage, "horizontal");
         const attachment = new AttachmentBuilder(buffer, { name: "inventory.png" });
         files.push(attachment);
         embed.setImage("attachment://inventory.png");

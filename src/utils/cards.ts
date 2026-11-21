@@ -6,10 +6,16 @@ const CARD_HEIGHT = 400;
 const PADDING = 20;
 const GAP = 16;
 
-export async function mergeCards(cards: Card[]): Promise<Buffer> {
+type CardLayout = "grid" | "horizontal";
+
+export async function mergeCards(
+  cards: Card[],
+  layout: CardLayout = "grid",
+): Promise<Buffer> {
   const count = Math.min(cards.length, 5);
-  const columns = Math.min(count, 3);
-  const rows = Math.ceil(count / 3);
+  const maxColumns = layout === "horizontal" ? 5 : 3;
+  const columns = Math.min(count, maxColumns);
+  const rows = count === 0 ? 0 : Math.ceil(count / maxColumns);
   const width =
     PADDING * 2 + columns * CARD_WIDTH + Math.max(columns - 1, 0) * GAP;
   const height =
@@ -24,7 +30,7 @@ export async function mergeCards(cards: Card[]): Promise<Buffer> {
     const card = cards[i];
     const column = i % columns;
     const row = Math.floor(i / columns);
-    const cardsInRow = Math.min(3, count - row * 3);
+    const cardsInRow = Math.min(columns, count - row * columns);
     const rowOffset = ((columns - cardsInRow) * (CARD_WIDTH + GAP)) / 2;
     const x = PADDING + rowOffset + column * (CARD_WIDTH + GAP);
     const y = PADDING + row * (CARD_HEIGHT + GAP);

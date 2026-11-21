@@ -96,7 +96,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
     if (pageCards.length > 0) {
       try {
-        const buffer = await mergeCards(pageCards);
+        const buffer = await mergeCards(pageCards, "horizontal");
         const attachment = new AttachmentBuilder(buffer, { name: "search.png" });
         files.push(attachment);
         embed.setImage("attachment://search.png");
