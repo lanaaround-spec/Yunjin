@@ -24,7 +24,9 @@ export async function mergeCards(cards: Card[]): Promise<Buffer> {
     const card = cards[i];
     const column = i % columns;
     const row = Math.floor(i / columns);
-    const x = PADDING + column * (CARD_WIDTH + GAP);
+    const cardsInRow = Math.min(3, count - row * 3);
+    const rowOffset = ((columns - cardsInRow) * (CARD_WIDTH + GAP)) / 2;
+    const x = PADDING + rowOffset + column * (CARD_WIDTH + GAP);
     const y = PADDING + row * (CARD_HEIGHT + GAP);
 
     try {
