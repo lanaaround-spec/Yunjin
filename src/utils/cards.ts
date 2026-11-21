@@ -7,9 +7,13 @@ const PADDING = 20;
 const GAP = 16;
 
 export async function mergeCards(cards: Card[]): Promise<Buffer> {
-  const count = Math.min(cards.length, 3);
-  const width = PADDING * 2 + count * CARD_WIDTH + (count - 1) * GAP;
-  const height = PADDING * 2 + CARD_HEIGHT;
+  const count = Math.min(cards.length, 5);
+  const columns = Math.min(count, 3);
+  const rows = Math.ceil(count / 3);
+  const width =
+    PADDING * 2 + columns * CARD_WIDTH + Math.max(columns - 1, 0) * GAP;
+  const height =
+    PADDING * 2 + rows * CARD_HEIGHT + Math.max(rows - 1, 0) * GAP;
 
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext("2d");
@@ -18,8 +22,10 @@ export async function mergeCards(cards: Card[]): Promise<Buffer> {
 
   for (let i = 0; i < count; i++) {
     const card = cards[i];
-    const x = PADDING + i * (CARD_WIDTH + GAP);
-    const y = PADDING;
+    const column = i % columns;
+    const row = Math.floor(i / columns);
+    const x = PADDING + column * (CARD_WIDTH + GAP);
+    const y = PADDING + row * (CARD_HEIGHT + GAP);
 
     try {
       const img = await loadImage(card.image_url);

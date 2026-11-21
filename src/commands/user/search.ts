@@ -29,6 +29,12 @@ export const data = new SlashCommandBuilder()
   )
   .addStringOption((opt) =>
     opt.setName("rarity").setDescription("Rarity").setRequired(false)
+  )
+  .addStringOption((opt) =>
+    opt
+      .setName("code")
+      .setDescription("Full or partial card code")
+      .setRequired(false)
   );
 
 export async function execute(interaction: ChatInputCommandInteraction) {
@@ -36,8 +42,9 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   const group = interaction.options.getString("group");
   const era = interaction.options.getString("era");
   const rarity = interaction.options.getString("rarity");
+  const code = interaction.options.getString("code")?.trim();
 
-  if (!idol && !group && !era && !rarity) {
+  if (!idol && !group && !era && !rarity && !code) {
     return interaction.reply({
       content: `${EMOJIS.strawberry} Please provide at least one search filter.`,
       ephemeral: true,
@@ -52,6 +59,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   if (group) query = query.ilike("group", `%${group}%`);
   if (era) query = query.ilike("era", `%${era}%`);
   if (rarity) query = query.eq("rarity", rarity);
+  if (code) query = query.ilike("card_code", `%${code}%`);
 
   const { data: cards, error } = await query.order("rarity", { ascending: false });
 
@@ -69,7 +77,11 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     const pageCards = cards.slice(start, start + CARDS_PER_PAGE) as Card[];
 
     const lines = pageCards.map((c, index) => {
-      return `**${start + index + 1}.** **${c.idol}** \`${c.card_code}\` • ${c.group} • R${c.rarity}`;
+      const eraLabel = c.era?.trim() || "Era not set";
+      return (
+        `**${start + index + 1}.** **${c.idol}** \`${c.card_code}\` • ` +
+        `${c.group} • R${c.rarity} • Era: ${eraLabel}`
+      );
     });
 
     const embed = new EmbedBuilder()
