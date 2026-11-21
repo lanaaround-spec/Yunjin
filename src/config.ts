@@ -23,6 +23,7 @@ export const EMOJIS = {
 // Cooldown durations in milliseconds
 export const COOLDOWNS = {
   drop: 5 * 60 * 1000,        // 5 minutes
+  randomCard: 10 * 60 * 1000, // 10 minutes
   pick: 60 * 60 * 1000,       // 1 hour
   daily: 24 * 60 * 60 * 1000, // 24 hours
   weekly: 7 * 24 * 60 * 60 * 1000, // 7 days
