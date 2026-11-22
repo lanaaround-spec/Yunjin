@@ -6,7 +6,6 @@ import {
   ButtonBuilder,
   ButtonStyle,
   ComponentType,
-  MessageFlags,
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
@@ -17,7 +16,6 @@ import { supabase } from "../../utils/supabase";
 import { mergeCards } from "../../utils/cards";
 import { EMOJIS } from "../../config";
 import { Card } from "../../types";
-import { addCardsToInventory, formatCopyTotals } from "../../utils/card-inventory";
 
 const PACKS = [
   {
@@ -55,26 +53,18 @@ const PACKS = [
   {
     id: "sakura",
     name: "Sakura Pack",
-    price: 20000,
+    price: 12000,
     cards: 1,
     type: "rarity5" as const,
     description: "1 random Rarity 5 card",
   },
   {
-    id: "yunjin-2",
-    name: "Yunjin Pack (2 cards)",
-    price: 40000,
-    cards: 2,
+    id: "yunjin",
+    name: "Yunjin Pack",
+    price: 25000,
+    cards: 5,
     type: "rarity5" as const,
-    description: "2 random Rarity 5 cards",
-  },
-  {
-    id: "yunjin-3",
-    name: "Yunjin Pack (3 cards)",
-    price: 60000,
-    cards: 3,
-    type: "rarity5" as const,
-    description: "3 random Rarity 5 cards",
+    description: "5 random Rarity 5 cards",
   },
 ];
 
@@ -142,7 +132,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       });
     }
 
-    // Choice packs → show modal
+    // Choice packs → ask for idol/group
     if (pack.type === "choice") {
       const modal = new ModalBuilder()
         .setCustomId(`shopmodal_${pack.id}`)
@@ -188,7 +178,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
         await processPack(interaction, pack, matched, currentUser, filter);
         collector.stop();
       } catch {
-        // Modal timed out - ignore
+        // Modal timed out
       }
       return;
     }
@@ -234,19 +224,43 @@ async function processPack(
     berries: user.berries - pack.price,
   });
 
-  // Pick random cards
-  const shuffled = [...pool].sort(() => 0.5 - Math.random());
-  const chosen = shuffled.slice(0, Math.min(pack.cards, pool.length));
+  // Pick exactly the number of cards (with replacement if needed)
+  const chosen: Card[] = [];
+  for (let i = 0; i < pack.cards; i++) {
+    const card = pool[Math.floor(Math.random() * pool.length)];
+    chosen.push(card);
+  }
 
-  const copyTotals = await addCardsToInventory(interaction.user.id, chosen);
+  // Add to inventory
+  for (const card of chosen) {
+    const { data: existing } = await supabase
+      .from("inventory")
+      .select("*")
+      .eq("user_id", interaction.user.id)
+      .eq("card_code", card.card_code)
+      .single();
 
-  // Create image (max 5 cards side by side for cleanliness)
+    if (existing) {
+      await supabase
+        .from("inventory")
+        .update({ quantity: existing.quantity + 1 })
+        .eq("id", existing.id);
+    } else {
+      await supabase.from("inventory").insert({
+        user_id: interaction.user.id,
+        card_code: card.card_code,
+        quantity: 1,
+      });
+    }
+  }
+
+  // Create image (show up to 5 cards)
   const cardsForImage = chosen.slice(0, 5);
   const buffer = await mergeCards(cardsForImage);
   const attachment = new AttachmentBuilder(buffer, { name: "pack.png" });
 
   const cardList = chosen
-    .map((c) => `• **${c.idol}** (\`${c.card_code}\`) • Rarity ${c.rarity}`)
+    .map((c) => `• **${c.idol}** (\`${c.card_code}\`) • ${c.era || "Unknown"} • R${c.rarity}`)
     .join("\n");
 
   const resultEmbed = new EmbedBuilder()
@@ -267,15 +281,4 @@ async function processPack(
     files: [attachment],
     components: [],
   });
-
-  if (chosen.length > 0) {
-    await interaction
-      .followUp({
-        content: formatCopyTotals(chosen, copyTotals),
-        flags: interaction.inGuild() ? MessageFlags.Ephemeral : undefined,
-      })
-      .catch((error) => {
-        console.error("Could not send the private shop card totals:", error);
-      });
-  }
 }

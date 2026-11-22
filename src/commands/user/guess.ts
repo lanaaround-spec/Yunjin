@@ -36,10 +36,8 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   const userId = interaction.user.id;
 
   await getOrCreateUser(userId);
-
   await interaction.deferReply();
 
-  // Only use entries from guess_entries
   const { data: entries, error } = await supabase
     .from("guess_entries")
     .select("*")
@@ -51,18 +49,58 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     });
   }
 
-  // Pick a random entry
   const entry = entries[Math.floor(Math.random() * entries.length)];
   const answer = entry.name;
   const imageUrl = entry.image_url || null;
   const displayName = type === "idol" ? "Idol" : "Group";
 
+  // Generate hint
+  let hintText = "No hint available";
+
+  if (type === "idol") {
+    // 50% chance first letter, 50% chance group
+    if (Math.random() < 0.5) {
+      hintText = `Starts with **${answer.charAt(0).toUpperCase()}**`;
+    } else {
+      // Try to find the group from cards table
+      const { data: card } = await supabase
+        .from("cards")
+        .select("group")
+        .ilike("idol", answer)
+        .limit(1)
+        .maybeSingle();
+
+      if (card?.group) {
+        hintText = `Group: **${card.group}**`;
+      } else {
+        hintText = `Starts with **${answer.charAt(0).toUpperCase()}**`;
+      }
+    }
+  } else {
+    // Group
+    if (Math.random() < 0.5) {
+      hintText = `Starts with **${answer.charAt(0).toUpperCase()}**`;
+    } else {
+      // Try to find a member
+      const { data: members } = await supabase
+        .from("cards")
+        .select("idol")
+        .ilike("group", answer)
+        .limit(10);
+
+      if (members && members.length > 0) {
+        const randomMember = members[Math.floor(Math.random() * members.length)].idol;
+        hintText = `One member: **${randomMember}**`;
+      } else {
+        hintText = `Starts with **${answer.charAt(0).toUpperCase()}**`;
+      }
+    }
+  }
+
   const embed = new EmbedBuilder()
     .setColor(0xff6b81)
     .setTitle(`${EMOJIS.strawberryA1} Guess the ${displayName}!`)
-    .setDescription(
-      "Click the button below to submit your answer." ,
-    )
+    .setDescription("Click **Click to Answer** to submit your guess.\nYou can also request a hint!")
     .setFooter({ text: "You have 30 seconds" });
 
   if (imageUrl) {
@@ -73,7 +111,11 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     new ButtonBuilder()
       .setCustomId("guess_answer")
       .setLabel("Click to Answer")
-      .setStyle(ButtonStyle.Primary)
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId("guess_hint")
+      .setLabel("Hint")
+      .setStyle(ButtonStyle.Secondary)
   );
 
   const message = await interaction.editReply({
@@ -84,6 +126,8 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   const roundEndsAt = Date.now() + 30_000;
   let answerPending = false;
   let answerCompleted = false;
+  let hintUsed = false;
+
   const collector = message.createMessageComponentCollector({
     componentType: ComponentType.Button,
     time: 30_000,
@@ -91,6 +135,24 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   });
 
   collector.on("collect", async (i) => {
+    // Hint button
+    if (i.customId === "guess_hint") {
+      if (hintUsed) {
+        return i.reply({
+          content: `${EMOJIS.strawberry} You already used the hint!`,
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+
+      hintUsed = true;
+      await i.reply({
+        content: `${EMOJIS.strawberryA1} **Hint:** ${hintText}`,
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    // Answer button
     if (i.customId !== "guess_answer") return;
     if (answerPending) {
       await i.deferUpdate();
@@ -147,27 +209,19 @@ export async function execute(interaction: ChatInputCommandInteraction) {
           await submitted.reply({
             content:
               `${EMOJIS.strawberryA1} **Correct!** It was **${answer}**!\n` +
-              `You can claim berries again in **${formatTime(rewardResult.remainingMs)}**. ` +
-              "You can keep playing rounds while the reward cooldown runs.",
+              `You can claim berries again in **${formatTime(rewardResult.remainingMs)}**.`,
             flags: MessageFlags.Ephemeral,
           });
         } else {
           await submitted.reply({
-            content:
-              `${EMOJIS.strawberryA1} **Correct!** It was **${answer}**!\n` +
-              "A reward from another round is being processed; this round did not award extra berries.",
+            content: `${EMOJIS.strawberryA1} **Correct!** It was **${answer}**!`,
             flags: MessageFlags.Ephemeral,
           });
         }
       } catch (error) {
-        console.error(
-          "Could not save Guess reward:",
-          error instanceof Error ? error.message : "Unknown error",
-        );
+        console.error("Could not save Guess reward:", error);
         await submitted.reply({
-          content:
-            `${EMOJIS.strawberryA1} **Correct!** It was **${answer}**, ` +
-            "but I could not save the berry reward. Please try another round.",
+          content: `${EMOJIS.strawberryA1} **Correct!** It was **${answer}**!`,
           flags: MessageFlags.Ephemeral,
         });
       }
@@ -206,11 +260,9 @@ export function getGuessRewardCooldownRemaining(
   now = Date.now(),
 ): number {
   if (!lastGuess) return 0;
-
   const lastRewardAt = new Date(lastGuess).getTime();
   if (!Number.isFinite(lastRewardAt)) return 0;
-
-  return Math.max(lastRewardAt + COOLDOWNS.guessReward - now, 0);
+  return Math.max(lastRewardAt + (COOLDOWNS as any).guessReward - now, 0);
 }
 
 async function claimGuessReward(
