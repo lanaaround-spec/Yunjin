@@ -61,9 +61,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     .setColor(0xff6b81)
     .setTitle(`${EMOJIS.strawberryA1} Guess the ${displayName}!`)
     .setDescription(
-      "Click the button below to submit your answer.\n" +
-        "Correct guesses earn 500–1,500 berries. You can play as often as you like; " +
-        "berry rewards have a 15-minute cooldown.",
+      "Click the button below to submit your answer." ,
     )
     .setFooter({ text: "You have 30 seconds" });
 

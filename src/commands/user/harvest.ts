@@ -14,7 +14,7 @@ import { addCardsToInventory, formatCopyTotals } from "../../utils/card-inventor
 const usersClaiming = new Set<string>();
 
 export const data = new SlashCommandBuilder()
-  .setName("claim")
+  .setName("harvest")
   .setDescription("Claim one random card (10-minute cooldown)");
 
 export async function execute(interaction: ChatInputCommandInteraction) {
