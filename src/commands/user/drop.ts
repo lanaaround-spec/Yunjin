@@ -20,6 +20,37 @@ export const data = new SlashCommandBuilder()
   .setName("drop")
   .setDescription("Drop 3 cards for the server to claim");
 
+const dropsBeingCreated = new Set<string>();
+const recentSuccessfulDrops = new Map<string, number>();
+
+export function tryAcquireDropCreation(userId: string): boolean {
+  if (dropsBeingCreated.has(userId)) return false;
+  dropsBeingCreated.add(userId);
+  return true;
+}
+
+export function releaseDropCreation(userId: string): void {
+  dropsBeingCreated.delete(userId);
+}
+
+export function getDropCooldownRemaining(
+  lastDrop: string | null | undefined,
+  now = Date.now(),
+  localLastDropAt?: number,
+): number {
+  let lastDropAt = lastDrop ? new Date(lastDrop).getTime() : Number.NaN;
+  if (!Number.isFinite(lastDropAt)) lastDropAt = 0;
+  if (
+    localLastDropAt !== undefined &&
+    Number.isFinite(localLastDropAt) &&
+    localLastDropAt > lastDropAt
+  ) {
+    lastDropAt = localLastDropAt;
+  }
+  if (lastDropAt === 0) return 0;
+  return Math.max(lastDropAt + COOLDOWNS.drop - now, 0);
+}
+
 export async function execute(interaction: ChatInputCommandInteraction) {
   if (!interaction.inGuild()) {
     return interaction.reply({
@@ -29,99 +60,144 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   }
 
   const userId = interaction.user.id;
-  const user = await getOrCreateUser(userId);
+  if (!tryAcquireDropCreation(userId)) {
+    return interaction.reply({
+      content: "Your drop is already being created. Please wait for it to finish.",
+      flags: MessageFlags.Ephemeral,
+    });
+  }
 
-  if (user.last_drop) {
-    const remaining = new Date(user.last_drop).getTime() + COOLDOWNS.drop - Date.now();
+  try {
+    const user = await getOrCreateUser(userId);
+    const remaining = getDropCooldownRemaining(
+      user.last_drop,
+      Date.now(),
+      recentSuccessfulDrops.get(userId),
+    );
     if (remaining > 0) {
       return interaction.reply({
         content: `${EMOJIS.strawberry} You can drop again in **${formatTime(remaining)}**!`,
         flags: MessageFlags.Ephemeral,
       });
     }
-  }
 
-  await interaction.deferReply();
+    await interaction.deferReply();
 
-  const { data: cards, error } = await supabase
-    .from("cards")
-    .select("*")
-    .eq("droppable", true);
+    const { data: cards, error } = await supabase
+      .from("cards")
+      .select("*")
+      .eq("droppable", true);
 
-  if (error) {
-    console.error("Could not load cards for a drop:", error.message);
-    return interaction.editReply({
-      content: `${EMOJIS.strawberry} I couldn't load the card collection. Please try again.`,
+    if (error) {
+      console.error("Could not load cards for a drop:", error.message);
+      return interaction.editReply({
+        content: `${EMOJIS.strawberry} I couldn't load the card collection. Please try again.`,
+      });
+    }
+
+    if (!cards || cards.length < 3) {
+      return interaction.editReply({
+        content: `${EMOJIS.strawberry} Not enough cards in the database yet!`,
+      });
+    }
+
+    const shuffled = [...cards] as Card[];
+    for (let index = shuffled.length - 1; index > 0; index--) {
+      const swapIndex = Math.floor(Math.random() * (index + 1));
+      [shuffled[index], shuffled[swapIndex]] = [
+        shuffled[swapIndex],
+        shuffled[index],
+      ];
+    }
+    const dropped = shuffled.slice(0, 3);
+    const attachment = new AttachmentBuilder(await mergeCards(dropped), {
+      name: "drop.png",
     });
-  }
+    const createdAtMs = Date.now();
 
-  if (!cards || cards.length < 3) {
-    return interaction.editReply({
-      content: `${EMOJIS.strawberry} Not enough cards in the database yet!`,
+    let row: ReturnType<typeof buildSharedDropRow>;
+    try {
+      row = buildSharedDropRow(dropped, userId, createdAtMs);
+    } catch (error) {
+      console.error(
+        "Could not create shared-drop buttons:",
+        error instanceof Error ? error.message : "Unknown error",
+      );
+      return interaction.editReply({
+        content: `${EMOJIS.strawberry} One of these cards has a code that's too long to use in a claim button.`,
+      });
+    }
+
+    const embed = new EmbedBuilder()
+      .setColor(0xff6b81)
+      .setTitle(`${EMOJIS.strawberryA1} ${interaction.user.username}'s Drop!`)
+      .setDescription(
+        "Anyone in the server can claim one card. This drop stays open until all three are claimed.",
+      )
+      .setFields(
+        dropped.map((card, index) => {
+          const eraLabel = card.era?.trim() || "Not set";
+          return {
+            name: `Card ${index + 1}: ${card.idol}`,
+            value:
+              `Code: \`${card.card_code}\`\n` +
+              `Rarity: ${formatRarity(card.rarity)}\n` +
+              `Era: ${eraLabel}\n` +
+              "Status: Available",
+            inline: true,
+          };
+        }),
+      )
+      .setImage("attachment://drop.png")
+      .setFooter({ text: `Started by ${interaction.user.username}` });
+
+    const dropMessage = await interaction.editReply({
+      embeds: [embed],
+      files: [attachment],
+      components: [row],
     });
-  }
 
-  const shuffled = [...cards] as Card[];
-  for (let index = shuffled.length - 1; index > 0; index--) {
-    const swapIndex = Math.floor(Math.random() * (index + 1));
-    [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
-  }
-  const dropped = shuffled.slice(0, 3);
-  const attachment = new AttachmentBuilder(await mergeCards(dropped), {
-    name: "drop.png",
-  });
-  const createdAtMs = Date.now();
+    recentSuccessfulDrops.set(userId, createdAtMs);
+    const cleanupTimer = setTimeout(() => {
+      if (recentSuccessfulDrops.get(userId) === createdAtMs) {
+        recentSuccessfulDrops.delete(userId);
+      }
+    }, COOLDOWNS.drop);
+    cleanupTimer.unref?.();
 
-  let row;
-  try {
-    row = buildSharedDropRow(dropped, userId, createdAtMs);
+    scheduleSharedDropExpiry(dropMessage, createdAtMs);
+
+    await updateUser(userId, {
+      last_drop: new Date(createdAtMs).toISOString(),
+    }).catch((error) => {
+      console.error(
+        "Could not save drop-creation cooldown:",
+        error instanceof Error ? error.message : "Unknown error",
+      );
+      void interaction
+        .followUp({
+          content:
+            "Your drop is live, but its cooldown could not be saved. Please tell a moderator.",
+          flags: MessageFlags.Ephemeral,
+        })
+        .catch(() => {});
+    });
   } catch (error) {
     console.error(
-      "Could not create shared-drop buttons:",
+      "Could not create a drop:",
       error instanceof Error ? error.message : "Unknown error",
     );
-    return interaction.editReply({
-      content: `${EMOJIS.strawberry} One of these cards has a code that's too long to use in a claim button.`,
-    });
+    const message = `${EMOJIS.strawberry} I couldn't start the drop. Please try again.`;
+    if (interaction.deferred || interaction.replied) {
+      await interaction.editReply({ content: message }).catch(() => {});
+    } else {
+      await interaction
+        .reply({ content: message, flags: MessageFlags.Ephemeral })
+        .catch(() => {});
+    }
+  } finally {
+    releaseDropCreation(userId);
   }
-
-  const embed = new EmbedBuilder()
-    .setColor(0xff6b81)
-    .setTitle(`${EMOJIS.strawberryA1} ${interaction.user.username}'s Drop!`)
-    .setDescription(
-      "Anyone in the server can claim one card. This drop stays open until all three are claimed.",
-    )
-    .setFields(
-      dropped.map((card, index) => {
-        const eraLabel = card.era?.trim() || "Not set";
-        return {
-          name: `Card ${index + 1}: ${card.idol}`,
-          value:
-            `Code: \`${card.card_code}\`\n` +
-            `Rarity: ${formatRarity(card.rarity)}\n` +
-            `Era: ${eraLabel}\n` +
-            "Status: Available",
-          inline: true,
-        };
-      }),
-    )
-    .setImage("attachment://drop.png")
-    .setFooter({ text: `Started by ${interaction.user.username}` });
-
-  const dropMessage = await interaction.editReply({
-    embeds: [embed],
-    files: [attachment],
-    components: [row],
-  });
-
-  scheduleSharedDropExpiry(dropMessage, createdAtMs);
-
-  await updateUser(userId, { last_drop: new Date(createdAtMs).toISOString() }).catch((error) => {
-    console.error(
-      "Could not save drop-creation cooldown:",
-      error instanceof Error ? error.message : "Unknown error",
-    );
-  });
 }
 
 function formatTime(ms: number): string {

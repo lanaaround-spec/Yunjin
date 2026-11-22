@@ -49,6 +49,28 @@ type DropButtonUpdate =
 const busyMessages = new Set<string>();
 const busyUsers = new Set<string>();
 
+export function getOtherDropClaimCooldownRemaining(
+  lastOtherDropClaim: string | null | undefined,
+  now = Date.now(),
+): number {
+  if (!lastOtherDropClaim) return 0;
+
+  const lastClaimAt = new Date(lastOtherDropClaim).getTime();
+  if (!Number.isFinite(lastClaimAt)) return 0;
+
+  return Math.max(lastClaimAt + COOLDOWNS.otherDropClaim - now, 0);
+}
+
+export function getSharedDropClaimCooldownRemaining(
+  userId: string,
+  creatorId: string,
+  lastOtherDropClaim: string | null | undefined,
+  now = Date.now(),
+): number {
+  if (userId === creatorId) return 0;
+  return getOtherDropClaimCooldownRemaining(lastOtherDropClaim, now);
+}
+
 export function buildSharedDropRow(
   cards: Card[],
   creatorId: string,
@@ -148,18 +170,17 @@ export async function handleSharedDropClaim(
     }
 
     const user = await getOrCreateUser(interaction.user.id);
-    if (user.last_drop) {
-      const remaining =
-        new Date(user.last_drop).getTime() + COOLDOWNS.drop - Date.now();
-      const isCreatorClaimingFreshDrop =
-        interaction.user.id === selected.creatorId &&
-        new Date(user.last_drop).getTime() === selected.createdAtMs;
-      if (remaining > 0 && !isCreatorClaimingFreshDrop) {
-        await interaction.editReply(
-          `${EMOJIS.strawberry} You can claim another drop in **${formatTime(remaining)}**.`,
-        );
-        return;
-      }
+    const isOtherPlayerDrop = interaction.user.id !== selected.creatorId;
+    const claimRemaining = getSharedDropClaimCooldownRemaining(
+      interaction.user.id,
+      selected.creatorId,
+      user.last_other_drop_claim,
+    );
+    if (claimRemaining > 0) {
+      await interaction.editReply(
+        `${EMOJIS.strawberry} You can claim another player's drop in **${formatTime(claimRemaining)}**.`,
+      );
+      return;
     }
 
     const { data: card, error: cardError } = await supabase
@@ -197,7 +218,14 @@ export async function handleSharedDropClaim(
       attachments: retainedAttachments(message),
     });
 
+    const previousOtherDropClaim = user.last_other_drop_claim ?? null;
+    const claimTimestamp = new Date().toISOString();
     try {
+      if (isOtherPlayerDrop) {
+        await updateUser(interaction.user.id, {
+          last_other_drop_claim: claimTimestamp,
+        });
+      }
       await addCardToInventory(interaction.user.id, typedCard.card_code);
     } catch (error) {
       await reservedMessage
@@ -209,17 +237,17 @@ export async function handleSharedDropClaim(
         .catch((rollbackError) => {
           console.error("Could not release a failed shared-drop claim:", errorText(rollbackError));
         });
+      if (isOtherPlayerDrop) {
+        await updateUser(interaction.user.id, {
+          last_other_drop_claim: previousOtherDropClaim,
+        }).catch((rollbackError) => {
+          console.error(
+            "Could not restore the public-drop claim cooldown:",
+            errorText(rollbackError),
+          );
+        });
+      }
       throw error;
-    }
-
-    let cooldownSaved = true;
-    try {
-      await updateUser(interaction.user.id, {
-        last_drop: new Date().toISOString(),
-      });
-    } catch (error) {
-      cooldownSaved = false;
-      console.error("Could not save shared-drop cooldown:", errorText(error));
     }
 
     if (areAllCardsClaimed(reservedMessage.components)) {
@@ -244,15 +272,18 @@ export async function handleSharedDropClaim(
       .setImage(typedCard.image_url);
 
     await interaction.editReply({
-      content: cooldownSaved
-        ? "Your card has been added to your collection."
-        : "Your card was added, but your cooldown could not be saved. Please tell a moderator.",
+      content: "Your card has been added to your collection.",
       embeds: [rewardEmbed],
     });
   } catch (error) {
     console.error("Shared-drop claim failed:", errorText(error));
+    const claimMessage = errorText(error)
+      .toLowerCase()
+      .includes("last_other_drop_claim")
+      ? "The separate drop-claim timer needs its database update. Ask a moderator to run the drop cooldown migration."
+      : "The claim could not be completed. Please try again.";
     await interaction
-      .editReply("The claim could not be completed. Please try again.")
+      .editReply(claimMessage)
       .catch(() => {});
   } finally {
     busyMessages.delete(messageId);

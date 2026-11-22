@@ -17,6 +17,7 @@ export interface User {
   last_weekly: string | null;
   last_pick: string | null;
   last_drop: string | null;
+  last_other_drop_claim?: string | null;
   last_random_card?: string | null;
   last_spin?: string | null;
   last_guess?: string | null;
