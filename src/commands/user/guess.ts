@@ -6,15 +6,16 @@ import {
   ButtonBuilder,
   ButtonStyle,
   ComponentType,
+  MessageFlags,
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
 } from "discord.js";
 import { supabase } from "../../utils/supabase";
 import { getOrCreateUser, updateUser } from "../../utils/economy";
-import { EMOJIS } from "../../config";
+import { COOLDOWNS, EMOJIS } from "../../config";
 
-const GUESS_COOLDOWN = 2 * 60 * 1000; // 2 minutes
+const guessRewardClaims = new Set<string>();
 
 export const data = new SlashCommandBuilder()
   .setName("guess")
@@ -34,19 +35,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   const type = interaction.options.getString("type", true) as "idol" | "group";
   const userId = interaction.user.id;
 
-  const user = await getOrCreateUser(userId);
-
-  // Cooldown check
-  if (user.last_guess) {
-    const remaining = new Date(user.last_guess).getTime() + GUESS_COOLDOWN - Date.now();
-    if (remaining > 0) {
-      const seconds = Math.ceil(remaining / 1000);
-      return interaction.reply({
-        content: `${EMOJIS.strawberry} You can guess again in **${seconds}s**.`,
-        ephemeral: true,
-      });
-    }
-  }
+  await getOrCreateUser(userId);
 
   await interaction.deferReply();
 
@@ -71,7 +60,11 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   const embed = new EmbedBuilder()
     .setColor(0xff6b81)
     .setTitle(`${EMOJIS.strawberryA1} Guess the ${displayName}!`)
-    .setDescription("Click the button below to submit your answer.\nCorrect guesses earn **500–1500** berries!")
+    .setDescription(
+      "Click the button below to submit your answer.\n" +
+        "Correct guesses earn 500–1,500 berries. You can play as often as you like; " +
+        "berry rewards have a 15-minute cooldown.",
+    )
     .setFooter({ text: "You have 30 seconds" });
 
   if (imageUrl) {
@@ -90,11 +83,9 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     components: [row],
   });
 
-  // Set cooldown
-  await updateUser(userId, {
-    last_guess: new Date().toISOString(),
-  });
-
+  const roundEndsAt = Date.now() + 30_000;
+  let answerPending = false;
+  let answerCompleted = false;
   const collector = message.createMessageComponentCollector({
     componentType: ComponentType.Button,
     time: 30_000,
@@ -103,6 +94,11 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
   collector.on("collect", async (i) => {
     if (i.customId !== "guess_answer") return;
+    if (answerPending) {
+      await i.deferUpdate();
+      return;
+    }
+    answerPending = true;
 
     const modal = new ModalBuilder()
       .setCustomId("guess_modal")
@@ -121,53 +117,71 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
     await i.showModal(modal);
 
+    let submitted;
     try {
-      const submitted = await i.awaitModalSubmit({
-        time: 30_000,
+      submitted = await i.awaitModalSubmit({
+        time: Math.max(roundEndsAt - Date.now(), 1),
         filter: (mi) => mi.customId === "guess_modal" && mi.user.id === userId,
       });
+    } catch {
+      return;
+    }
 
-      const userAnswer = submitted.fields.getTextInputValue("answer").toLowerCase().trim();
+    const userAnswer = submitted.fields.getTextInputValue("answer");
+    const isCorrect = isCorrectGuessAnswer(userAnswer, answer);
 
-      const correctAnswers = [
-        answer.toLowerCase().trim(),
-        answer.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim(),
-      ];
-
-      const isCorrect = correctAnswers.some(
-        (ans) =>
-          userAnswer === ans ||
-          userAnswer.includes(ans) ||
-          ans.includes(userAnswer)
-      );
-
-      if (isCorrect) {
-        const reward = Math.floor(Math.random() * (1500 - 500 + 1)) + 500;
-
-        const updatedUser = await getOrCreateUser(userId);
-        await updateUser(userId, {
-          berries: updatedUser.berries + reward,
-        });
-
+    if (!isCorrect) {
+      await submitted.reply({
+        content: `${EMOJIS.strawberry} **Wrong!** The correct answer was **${answer}**.`,
+        flags: MessageFlags.Ephemeral,
+      });
+    } else {
+      try {
+        const rewardResult = await claimGuessReward(userId);
+        if (rewardResult.status === "rewarded") {
+          await submitted.reply({
+            content:
+              `${EMOJIS.strawberryA1} **Correct!** It was **${answer}**!\n` +
+              `You earned **${rewardResult.reward.toLocaleString()}** berries!`,
+            flags: MessageFlags.Ephemeral,
+          });
+        } else if (rewardResult.status === "cooldown") {
+          await submitted.reply({
+            content:
+              `${EMOJIS.strawberryA1} **Correct!** It was **${answer}**!\n` +
+              `You can claim berries again in **${formatTime(rewardResult.remainingMs)}**. ` +
+              "You can keep playing rounds while the reward cooldown runs.",
+            flags: MessageFlags.Ephemeral,
+          });
+        } else {
+          await submitted.reply({
+            content:
+              `${EMOJIS.strawberryA1} **Correct!** It was **${answer}**!\n` +
+              "A reward from another round is being processed; this round did not award extra berries.",
+            flags: MessageFlags.Ephemeral,
+          });
+        }
+      } catch (error) {
+        console.error(
+          "Could not save Guess reward:",
+          error instanceof Error ? error.message : "Unknown error",
+        );
         await submitted.reply({
-          content: `${EMOJIS.strawberryA1} **Correct!** It was **${answer}**!\nYou earned **${reward.toLocaleString()}** berries!`,
-        });
-      } else {
-        await submitted.reply({
-          content: `${EMOJIS.strawberry} **Wrong!** The correct answer was **${answer}**.`,
+          content:
+            `${EMOJIS.strawberryA1} **Correct!** It was **${answer}**, ` +
+            "but I could not save the berry reward. Please try another round.",
+          flags: MessageFlags.Ephemeral,
         });
       }
-
-      // Remove the button after answering
-      await interaction.editReply({ components: [] }).catch(() => {});
-      collector.stop();
-    } catch {
-      // Modal timed out
     }
+
+    answerCompleted = true;
+    await interaction.editReply({ components: [] }).catch(() => {});
+    collector.stop();
   });
 
-  collector.on("end", async (collected) => {
-    if (collected.size === 0) {
+  collector.on("end", async () => {
+    if (!answerCompleted) {
       await interaction.editReply({
         content: `${EMOJIS.strawberry} Time's up! The correct answer was **${answer}**.`,
         embeds: [],
@@ -175,4 +189,62 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       }).catch(() => {});
     }
   });
+}
+
+export function normalizeGuessAnswer(value: string): string {
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+}
+
+export function isCorrectGuessAnswer(guess: string, answer: string): boolean {
+  const normalizedAnswer = normalizeGuessAnswer(answer);
+  return normalizedAnswer.length > 0 && normalizeGuessAnswer(guess) === normalizedAnswer;
+}
+
+export function getGuessRewardCooldownRemaining(
+  lastGuess: string | null | undefined,
+  now = Date.now(),
+): number {
+  if (!lastGuess) return 0;
+
+  const lastRewardAt = new Date(lastGuess).getTime();
+  if (!Number.isFinite(lastRewardAt)) return 0;
+
+  return Math.max(lastRewardAt + COOLDOWNS.guessReward - now, 0);
+}
+
+async function claimGuessReward(
+  userId: string,
+): Promise<
+  | { status: "rewarded"; reward: number }
+  | { status: "cooldown"; remainingMs: number }
+  | { status: "busy" }
+> {
+  if (guessRewardClaims.has(userId)) return { status: "busy" };
+
+  guessRewardClaims.add(userId);
+  try {
+    const user = await getOrCreateUser(userId);
+    const remainingMs = getGuessRewardCooldownRemaining(user.last_guess);
+    if (remainingMs > 0) return { status: "cooldown", remainingMs };
+
+    const reward = Math.floor(Math.random() * (1500 - 500 + 1)) + 500;
+    await updateUser(userId, {
+      berries: user.berries + reward,
+      last_guess: new Date().toISOString(),
+    });
+
+    return { status: "rewarded", reward };
+  } finally {
+    guessRewardClaims.delete(userId);
+  }
+}
+
+function formatTime(ms: number): string {
+  const totalSeconds = Math.ceil(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
 }
