@@ -1,8 +1,9 @@
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from "discord.js";
+import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from "discord.js";
 import { getOrCreateUser, updateUser } from "../../utils/economy";
 import { supabase } from "../../utils/supabase";
 import { EMOJIS, COOLDOWNS } from "../../config";
 import { formatRarity } from "../../utils/rarity";
+import { addCardsToInventory, formatCopyTotals } from "../../utils/card-inventory";
 import type { Card } from "../../types";
 
 export const data = new SlashCommandBuilder()
@@ -51,28 +52,10 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       ? (cards[Math.floor(Math.random() * cards.length)] as Card)
       : null;
   let cardMsg = "No cards available yet.";
+  let copyTotals: Map<string, number> | undefined;
 
   if (chosenCard) {
-    // Add to inventory
-    const { data: existing } = await supabase
-      .from("inventory")
-      .select("*")
-      .eq("user_id", user.id)
-      .eq("card_code", chosenCard.card_code)
-      .maybeSingle();
-
-    if (existing) {
-      await supabase
-        .from("inventory")
-        .update({ quantity: existing.quantity + 1 })
-        .eq("id", existing.id);
-    } else {
-      await supabase.from("inventory").insert({
-        user_id: user.id,
-        card_code: chosenCard.card_code,
-        quantity: 1,
-      });
-    }
+    copyTotals = await addCardsToInventory(user.id, [chosenCard]);
 
     cardMsg =
       `**${chosenCard.idol}** (\`${chosenCard.card_code}\`)\n` +
@@ -99,6 +82,17 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   if (chosenCard) embed.setImage(chosenCard.image_url);
 
   await interaction.editReply({ embeds: [embed] });
+
+  if (chosenCard && copyTotals) {
+    await interaction
+      .followUp({
+        content: formatCopyTotals([chosenCard], copyTotals),
+        flags: interaction.inGuild() ? MessageFlags.Ephemeral : undefined,
+      })
+      .catch((error) => {
+        console.error("Could not send the private daily card total:", error);
+      });
+  }
 }
 
 function formatTime(ms: number): string {

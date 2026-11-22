@@ -1,7 +1,8 @@
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from "discord.js";
+import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from "discord.js";
 import { getOrCreateUser, updateUser } from "../../utils/economy";
 import { supabase } from "../../utils/supabase";
 import { EMOJIS, COOLDOWNS } from "../../config";
+import { addCardsToInventory, formatCopyTotals } from "../../utils/card-inventory";
 import { Card } from "../../types";
 
 export const data = new SlashCommandBuilder()
@@ -35,29 +36,11 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   if (cards && cards.length > 0) {
     const shuffled = [...cards].sort(() => 0.5 - Math.random());
     chosen.push(...shuffled.slice(0, 5));
-
-    for (const card of chosen) {
-      const { data: existing } = await supabase
-        .from("inventory")
-        .select("*")
-        .eq("user_id", user.id)
-        .eq("card_code", card.card_code)
-        .single();
-
-      if (existing) {
-        await supabase
-          .from("inventory")
-          .update({ quantity: existing.quantity + 1 })
-          .eq("id", existing.id);
-      } else {
-        await supabase.from("inventory").insert({
-          user_id: user.id,
-          card_code: card.card_code,
-          quantity: 1,
-        });
-      }
-    }
   }
+  const copyTotals =
+    chosen.length > 0
+      ? await addCardsToInventory(user.id, chosen)
+      : new Map<string, number>();
 
   await updateUser(user.id, {
     berries: user.berries + berriesReward,
@@ -79,6 +62,17 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     .setFooter({ text: `New balance: ${(user.berries + berriesReward).toLocaleString()} berries` });
 
   await interaction.editReply({ embeds: [embed] });
+
+  if (chosen.length > 0) {
+    await interaction
+      .followUp({
+        content: formatCopyTotals(chosen, copyTotals),
+        flags: interaction.inGuild() ? MessageFlags.Ephemeral : undefined,
+      })
+      .catch((error) => {
+        console.error("Could not send the private weekly card totals:", error);
+      });
+  }
 }
 
 function formatTime(ms: number): string {

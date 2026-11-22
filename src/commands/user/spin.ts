@@ -6,11 +6,13 @@ import {
   ButtonBuilder,
   ButtonStyle,
   ComponentType,
+  MessageFlags,
 } from "discord.js";
 import { supabase } from "../../utils/supabase";
 import { getOrCreateUser, updateUser } from "../../utils/economy";
 import { EMOJIS } from "../../config";
 import { Card } from "../../types";
+import { addCardsToInventory, formatCopyTotals } from "../../utils/card-inventory";
 
 const SPIN_COOLDOWN = 0; // set back to 2.5 days later: 2.5 * 24 * 60 * 60 * 1000
 
@@ -189,26 +191,9 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     }
 
     // Give the won card if any
+    let copyTotals: Map<string, number> | undefined;
     if (wonCard) {
-      const { data: existing } = await supabase
-        .from("inventory")
-        .select("*")
-        .eq("user_id", userId)
-        .eq("card_code", wonCard.card_code)
-        .single();
-
-      if (existing) {
-        await supabase
-          .from("inventory")
-          .update({ quantity: existing.quantity + 1 })
-          .eq("id", existing.id);
-      } else {
-        await supabase.from("inventory").insert({
-          user_id: userId,
-          card_code: wonCard.card_code,
-          quantity: 1,
-        });
-      }
+      copyTotals = await addCardsToInventory(userId, [wonCard]);
     }
 
     // Set cooldown
@@ -228,6 +213,17 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       embeds: [resultEmbed],
       components: [],
     });
+
+    if (wonCard && copyTotals) {
+      await interaction
+        .followUp({
+          content: formatCopyTotals([wonCard], copyTotals),
+          flags: interaction.inGuild() ? MessageFlags.Ephemeral : undefined,
+        })
+        .catch((error) => {
+          console.error("Could not send the private spin card total:", error);
+        });
+    }
 
     collector.stop();
   });

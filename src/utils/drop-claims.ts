@@ -13,6 +13,7 @@ import type { Card } from "../types";
 import { getOrCreateUser, updateUser } from "./economy";
 import { supabase } from "./supabase";
 import { formatRarity } from "./rarity";
+import { addCardsToInventory, formatCopyTotals } from "./card-inventory";
 
 type DropButton =
   | {
@@ -69,6 +70,14 @@ export function getSharedDropClaimCooldownRemaining(
 ): number {
   if (userId === creatorId) return 0;
   return getOtherDropClaimCooldownRemaining(lastOtherDropClaim, now);
+}
+
+export function getDropCollageUrl(
+  attachmentUrl: string | null | undefined,
+  embedImageUrl: string | null | undefined,
+): string | undefined {
+  if (attachmentUrl) return attachmentUrl;
+  return embedImageUrl?.startsWith("https://") ? embedImageUrl : undefined;
 }
 
 export function buildSharedDropRow(
@@ -220,13 +229,14 @@ export async function handleSharedDropClaim(
 
     const previousOtherDropClaim = user.last_other_drop_claim ?? null;
     const claimTimestamp = new Date().toISOString();
+    let copyTotals: Map<string, number> | undefined;
     try {
       if (isOtherPlayerDrop) {
         await updateUser(interaction.user.id, {
           last_other_drop_claim: claimTimestamp,
         });
       }
-      await addCardToInventory(interaction.user.id, typedCard.card_code);
+      copyTotals = await addCardsToInventory(interaction.user.id, [typedCard]);
     } catch (error) {
       await reservedMessage
         .edit({
@@ -249,6 +259,9 @@ export async function handleSharedDropClaim(
       }
       throw error;
     }
+    if (!copyTotals) {
+      throw new Error("The claimed card's updated inventory quantity was not returned.");
+    }
 
     if (areAllCardsClaimed(reservedMessage.components)) {
       const resultsEmbed = buildDropResultsEmbed(
@@ -267,7 +280,8 @@ export async function handleSharedDropClaim(
       .setTitle(`${EMOJIS.strawberryA1} You claimed a card!`)
       .setDescription(
         `**${typedCard.idol}** (\`${typedCard.card_code}\`)\n` +
-          `Rarity: ${formatRarity(typedCard.rarity)}`,
+          `Rarity: ${formatRarity(typedCard.rarity)}\n\n` +
+          formatCopyTotals([typedCard], copyTotals),
       )
       .setImage(typedCard.image_url);
 
@@ -472,6 +486,13 @@ async function closeDropWithResults(
   finalDropEmbed: EmbedBuilder,
   resultsEmbed: EmbedBuilder,
 ): Promise<void> {
+  const attachment =
+    message.attachments.find((item) => item.name === "drop.png") ??
+    message.attachments.first();
+  const sourceImageUrl = message.embeds[0]?.image?.url;
+  const collageUrl = getDropCollageUrl(attachment?.url, sourceImageUrl);
+  if (collageUrl) resultsEmbed.setImage(collageUrl);
+
   const closedMessage = await message.edit({
     components: [],
     embeds: [finalDropEmbed],
@@ -576,33 +597,6 @@ function buildDropResultsEmbed(
         : "All three cards were claimed. Here are the results.",
     )
     .setFields(fields);
-}
-
-async function addCardToInventory(userId: string, cardCode: string): Promise<void> {
-  const { data: existing, error: findError } = await supabase
-    .from("inventory")
-    .select("id, quantity")
-    .eq("user_id", userId)
-    .eq("card_code", cardCode)
-    .maybeSingle();
-
-  if (findError) throw findError;
-
-  if (existing) {
-    const { error } = await supabase
-      .from("inventory")
-      .update({ quantity: existing.quantity + 1 })
-      .eq("id", existing.id);
-    if (error) throw error;
-    return;
-  }
-
-  const { error } = await supabase.from("inventory").insert({
-    user_id: userId,
-    card_code: cardCode,
-    quantity: 1,
-  });
-  if (error) throw error;
 }
 
 function formatTime(ms: number): string {

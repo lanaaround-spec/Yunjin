@@ -9,6 +9,7 @@ import type { Card } from "../../types";
 import { getOrCreateUser, updateUser } from "../../utils/economy";
 import { formatRarity } from "../../utils/rarity";
 import { supabase } from "../../utils/supabase";
+import { addCardsToInventory, formatCopyTotals } from "../../utils/card-inventory";
 
 const usersClaiming = new Set<string>();
 
@@ -66,7 +67,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     }
 
     const card = cards[Math.floor(Math.random() * cards.length)] as Card;
-    await addCardToInventory(userId, card.card_code);
+    const copyTotals = await addCardsToInventory(userId, [card]);
 
     let cooldownSaved = true;
     try {
@@ -92,6 +93,18 @@ export async function execute(interaction: ChatInputCommandInteraction) {
         : "Your card was added, but the cooldown could not be saved. Please tell a moderator.",
       embeds: [embed],
     });
+
+    await interaction
+      .followUp({
+        content: formatCopyTotals([card], copyTotals),
+        flags: interaction.inGuild() ? MessageFlags.Ephemeral : undefined,
+      })
+      .catch((error) => {
+        console.error(
+          "Could not send the private card-copy total:",
+          errorText(error),
+        );
+      });
   } catch (error) {
     console.error("Random-card claim failed:", errorText(error));
     const response = {
@@ -108,33 +121,6 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   } finally {
     usersClaiming.delete(userId);
   }
-}
-
-async function addCardToInventory(userId: string, cardCode: string): Promise<void> {
-  const { data: existing, error: findError } = await supabase
-    .from("inventory")
-    .select("id, quantity")
-    .eq("user_id", userId)
-    .eq("card_code", cardCode)
-    .maybeSingle();
-
-  if (findError) throw findError;
-
-  if (existing) {
-    const { error } = await supabase
-      .from("inventory")
-      .update({ quantity: existing.quantity + 1 })
-      .eq("id", existing.id);
-    if (error) throw error;
-    return;
-  }
-
-  const { error } = await supabase.from("inventory").insert({
-    user_id: userId,
-    card_code: cardCode,
-    quantity: 1,
-  });
-  if (error) throw error;
 }
 
 function formatTime(ms: number): string {

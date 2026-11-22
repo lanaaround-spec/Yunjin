@@ -6,6 +6,7 @@ import {
   ButtonBuilder,
   ButtonStyle,
   ComponentType,
+  MessageFlags,
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
@@ -16,6 +17,7 @@ import { supabase } from "../../utils/supabase";
 import { mergeCards } from "../../utils/cards";
 import { EMOJIS } from "../../config";
 import { Card } from "../../types";
+import { addCardsToInventory, formatCopyTotals } from "../../utils/card-inventory";
 
 const PACKS = [
   {
@@ -236,28 +238,7 @@ async function processPack(
   const shuffled = [...pool].sort(() => 0.5 - Math.random());
   const chosen = shuffled.slice(0, Math.min(pack.cards, pool.length));
 
-  // Add to inventory
-  for (const card of chosen) {
-    const { data: existing } = await supabase
-      .from("inventory")
-      .select("*")
-      .eq("user_id", interaction.user.id)
-      .eq("card_code", card.card_code)
-      .single();
-
-    if (existing) {
-      await supabase
-        .from("inventory")
-        .update({ quantity: existing.quantity + 1 })
-        .eq("id", existing.id);
-    } else {
-      await supabase.from("inventory").insert({
-        user_id: interaction.user.id,
-        card_code: card.card_code,
-        quantity: 1,
-      });
-    }
-  }
+  const copyTotals = await addCardsToInventory(interaction.user.id, chosen);
 
   // Create image (max 5 cards side by side for cleanliness)
   const cardsForImage = chosen.slice(0, 5);
@@ -286,4 +267,15 @@ async function processPack(
     files: [attachment],
     components: [],
   });
+
+  if (chosen.length > 0) {
+    await interaction
+      .followUp({
+        content: formatCopyTotals(chosen, copyTotals),
+        flags: interaction.inGuild() ? MessageFlags.Ephemeral : undefined,
+      })
+      .catch((error) => {
+        console.error("Could not send the private shop card totals:", error);
+      });
+  }
 }
