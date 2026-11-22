@@ -105,11 +105,18 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
   // LIST
   if (sub === "list") {
-    const { data: entries } = await supabase
+    const { data: entries, error } = await supabase
       .from("guess_entries")
       .select("*")
       .order("type")
       .order("name");
+
+    if (error) {
+      return interaction.reply({
+        content: `${EMOJIS.strawberry} Failed to fetch entries: \`${error.message}\``,
+        ephemeral: true,
+      });
+    }
 
     if (!entries || entries.length === 0) {
       return interaction.reply({
