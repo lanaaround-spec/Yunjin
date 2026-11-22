@@ -16,7 +16,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
   const cooldowns = [
     { name: "Drop", emoji: EMOJIS.strawberryA1, last: user.last_drop, duration: COOLDOWNS.drop },
-    { name: "Random Claim", emoji: EMOJIS.rarity, last: user.last_random_card, duration: COOLDOWNS.randomCard },
+    { name: "Harvest", emoji: EMOJIS.rarity, last: user.last_random_card, duration: COOLDOWNS.randomCard },
     { name: "Pick", emoji: EMOJIS.strawberryA2, last: user.last_pick, duration: COOLDOWNS.pick },
     { name: "Daily", emoji: EMOJIS.strawberryA3, last: user.last_daily, duration: COOLDOWNS.daily },
     { name: "Weekly", emoji: EMOJIS.strawberryA4, last: user.last_weekly, duration: COOLDOWNS.weekly },
