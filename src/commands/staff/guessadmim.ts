@@ -107,9 +107,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   if (sub === "list") {
     const { data: entries, error } = await supabase
       .from("guess_entries")
-      .select("*")
-      .order("type")
-      .order("name");
+      .select("*");
 
     if (error) {
       return interaction.reply({
@@ -125,8 +123,15 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       });
     }
 
-    const idols = entries.filter((e) => e.type === "idol").map((e) => e.name);
-    const groups = entries.filter((e) => e.type === "group").map((e) => e.name);
+    const idols = entries
+      .filter((e) => e.type === "idol")
+      .map((e) => e.name)
+      .filter(Boolean);
+
+    const groups = entries
+      .filter((e) => e.type === "group")
+      .map((e) => e.name)
+      .filter(Boolean);
 
     const embed = new EmbedBuilder()
       .setColor(0xff6b81)
@@ -134,11 +139,11 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       .addFields(
         {
           name: `Idols (${idols.length})`,
-          value: idols.length ? idols.join(", ") : "None",
+          value: idols.length > 0 ? idols.join(", ").slice(0, 1000) : "None",
         },
         {
           name: `Groups (${groups.length})`,
-          value: groups.length ? groups.join(", ") : "None",
+          value: groups.length > 0 ? groups.join(", ").slice(0, 1000) : "None",
         }
       );
 
