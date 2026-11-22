@@ -36,9 +36,13 @@ export interface User {
   remind_daily?: boolean;
   remind_weekly?: boolean;
   remind_monthly?: boolean;
+  remind_guess?: boolean;
+  reminder_mode?: "dm" | "server" | null;
+  reminder_channel_id?: string | null;
   last_drop_remind?: string | null;
   last_pick_remind?: string | null;
   last_daily_remind?: string | null;
   last_weekly_remind?: string | null;
   last_monthly_remind?: string | null;
+  last_guess_remind?: string | null;
 }
