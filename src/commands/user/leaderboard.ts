@@ -15,7 +15,7 @@ const TOP_PLAYERS = 10;
 const INVENTORY_PAGE_SIZE = 1000;
 const LEADERBOARD_TIMEOUT = 120_000;
 
-type LeaderboardType = "berries" | "cards";
+type LeaderboardType = "berries" | "cards" | "idol" | "group";
 
 export interface LeaderboardEntry {
   userId: string;
@@ -24,7 +24,25 @@ export interface LeaderboardEntry {
 
 export const data = new SlashCommandBuilder()
   .setName("leaderboard")
-  .setDescription("View the top berry balances or card-copy totals");
+  .setDescription("View top players by berries, cards, idol, or group")
+  .addStringOption((opt) =>
+    opt
+      .setName("type")
+      .setDescription("Leaderboard type (optional)")
+      .setRequired(false)
+      .addChoices(
+        { name: "Berries", value: "berries" },
+        { name: "Card Copies", value: "cards" },
+        { name: "Idol", value: "idol" },
+        { name: "Group", value: "group" }
+      )
+  )
+  .addStringOption((opt) =>
+    opt
+      .setName("name")
+      .setDescription("Idol or Group name (required for idol/group)")
+      .setRequired(false)
+  );
 
 export function sortLeaderboardEntries(
   entries: readonly LeaderboardEntry[],
@@ -36,27 +54,8 @@ export function sortLeaderboardEntries(
         Number.isFinite(entry.total) &&
         entry.total > 0,
     )
-    .sort(
-      (a, b) =>
-        b.total - a.total || a.userId.localeCompare(b.userId),
-    )
+    .sort((a, b) => b.total - a.total || a.userId.localeCompare(b.userId))
     .slice(0, TOP_PLAYERS);
-}
-
-export function aggregateCardCopyRows(
-  rows: readonly { user_id: string; quantity: number | string | null }[],
-): LeaderboardEntry[] {
-  const totals = new Map<string, number>();
-
-  for (const row of rows) {
-    const quantity = Number(row.quantity);
-    if (!row.user_id || !Number.isFinite(quantity) || quantity <= 0) continue;
-    totals.set(row.user_id, (totals.get(row.user_id) ?? 0) + quantity);
-  }
-
-  return sortLeaderboardEntries(
-    [...totals].map(([userId, total]) => ({ userId, total })),
-  );
 }
 
 async function fetchBerryLeaderboard(): Promise<LeaderboardEntry[]> {
@@ -65,7 +64,6 @@ async function fetchBerryLeaderboard(): Promise<LeaderboardEntry[]> {
     .select("id, berries")
     .gt("berries", 0)
     .order("berries", { ascending: false })
-    .order("id", { ascending: true })
     .limit(TOP_PLAYERS);
 
   if (error) throw error;
@@ -85,8 +83,7 @@ async function fetchCardCopyLeaderboard(): Promise<LeaderboardEntry[]> {
   while (true) {
     const { data: rows, error } = await supabase
       .from("inventory")
-      .select("id, user_id, quantity")
-      .order("id", { ascending: true })
+      .select("user_id, quantity")
       .range(offset, offset + INVENTORY_PAGE_SIZE - 1);
 
     if (error) throw error;
@@ -94,18 +91,53 @@ async function fetchCardCopyLeaderboard(): Promise<LeaderboardEntry[]> {
 
     for (const row of rows) {
       const quantity = Number(row.quantity);
-      if (
-        typeof row.user_id !== "string" ||
-        !Number.isFinite(quantity) ||
-        quantity <= 0
-      ) {
-        continue;
-      }
+      if (!row.user_id || !Number.isFinite(quantity) || quantity <= 0) continue;
       totals.set(row.user_id, (totals.get(row.user_id) ?? 0) + quantity);
     }
 
     if (rows.length < INVENTORY_PAGE_SIZE) break;
     offset += INVENTORY_PAGE_SIZE;
+  }
+
+  return sortLeaderboardEntries(
+    [...totals].map(([userId, total]) => ({ userId, total })),
+  );
+}
+
+async function fetchIdolOrGroupLeaderboard(
+  type: "idol" | "group",
+  name: string,
+): Promise<LeaderboardEntry[]> {
+  const { data: inv, error } = await supabase
+    .from("inventory")
+    .select(`
+      user_id,
+      quantity,
+      cards (
+        idol,
+        group
+      )
+    `);
+
+  if (error) throw error;
+  if (!inv) return [];
+
+  const totals = new Map<string, number>();
+
+  for (const item of inv as any[]) {
+    if (!item.cards) continue;
+
+    const matches =
+      type === "idol"
+        ? item.cards.idol?.toLowerCase().includes(name.toLowerCase())
+        : item.cards.group?.toLowerCase().includes(name.toLowerCase());
+
+    if (!matches) continue;
+
+    const quantity = Number(item.quantity) || 0;
+    if (quantity <= 0) continue;
+
+    totals.set(item.user_id, (totals.get(item.user_id) ?? 0) + quantity);
   }
 
   return sortLeaderboardEntries(
@@ -123,7 +155,7 @@ async function fetchDisplayNames(
         const user = await interaction.client.users.fetch(userId);
         return [userId, user.globalName ?? user.username] as const;
       } catch {
-        return [userId, `Unknown player (${userId})`] as const;
+        return [userId, `Unknown (${userId.slice(0, 6)})`] as const;
       }
     }),
   );
@@ -134,140 +166,120 @@ async function fetchDisplayNames(
 async function buildLeaderboardEmbed(
   interaction: ChatInputCommandInteraction,
   type: LeaderboardType,
+  name?: string,
 ): Promise<EmbedBuilder> {
-  const entries =
-    type === "berries"
-      ? await fetchBerryLeaderboard()
-      : await fetchCardCopyLeaderboard();
+  let entries: LeaderboardEntry[] = [];
+
+  if (type === "berries") {
+    entries = await fetchBerryLeaderboard();
+  } else if (type === "cards") {
+    entries = await fetchCardCopyLeaderboard();
+  } else {
+    entries = await fetchIdolOrGroupLeaderboard(type, name || "");
+  }
+
   const names = await fetchDisplayNames(interaction, entries);
 
   const lines = entries.map(({ userId, total }, index) => {
-    const name = escapeMarkdown(names.get(userId) ?? `Unknown player (${userId})`);
-    const totalLabel =
+    const displayName = names.get(userId) ?? `Unknown`;
+    const label =
       type === "berries"
-        ? `${EMOJIS.strawberry} ${total.toLocaleString()} berries`
-        : `${total.toLocaleString()} card ${total === 1 ? "copy" : "copies"}`;
-    return `**${index + 1}.** ${name} — ${totalLabel}`;
+        ? `${total.toLocaleString()} berries`
+        : `${total.toLocaleString()} cards`;
+
+    const medal =
+      index === 0 ? "🥇" : index === 1 ? "🥈" : index === 2 ? "🥉" : `**${index + 1}.**`;
+
+    return `${medal} **${displayName}** — ${label}`;
   });
 
-  const emptyMessage =
+  const title =
     type === "berries"
-      ? "No berry balances are available yet."
-      : "No cards are owned yet.";
+      ? "Berry Leaderboard"
+      : type === "cards"
+        ? "Card Copies Leaderboard"
+        : `${type === "idol" ? "Idol" : "Group"} Leaderboard — ${name}`;
 
   return new EmbedBuilder()
     .setColor(0xff6b81)
-    .setTitle(
-      type === "berries" ? "Berry Leaderboard" : "Card Copies Leaderboard",
-    )
-    .setDescription(lines.length > 0 ? lines.join("\n") : emptyMessage)
+    .setTitle(`${EMOJIS.strawberryA1} ${title}`)
+    .setDescription(lines.length > 0 ? lines.join("\n") : "No data yet.")
     .setFooter({
       text:
-        type === "berries"
-          ? "Ranked by current berry balance"
-          : "Ranked by total copies currently owned",
+        type === "berries" || type === "cards"
+          ? "Use the buttons to switch views"
+          : `Top collectors of ${name}`,
     });
 }
 
-function buildLeaderboardButtons(
-  active: LeaderboardType,
-  disabled = false,
-): ActionRowBuilder<ButtonBuilder> {
-  return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder()
-      .setCustomId("leaderboard:berries")
-      .setLabel("Berries")
-      .setStyle(
-        active === "berries" ? ButtonStyle.Primary : ButtonStyle.Secondary,
-      )
-      .setDisabled(disabled),
-    new ButtonBuilder()
-      .setCustomId("leaderboard:cards")
-      .setLabel("Card Copies")
-      .setStyle(
-        active === "cards" ? ButtonStyle.Primary : ButtonStyle.Secondary,
-      )
-      .setDisabled(disabled),
-  );
-}
-
-function escapeMarkdown(value: string): string {
-  return value.replace(/([\\`*_~|>])/g, "\\$1");
-}
-
-function errorText(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return typeof error === "string" ? error : "Unknown error";
-}
-
 export async function execute(interaction: ChatInputCommandInteraction) {
-  let initialEmbed: EmbedBuilder;
-  try {
-    initialEmbed = await buildLeaderboardEmbed(interaction, "berries");
-  } catch (error) {
-    console.error("Could not load the leaderboard:", errorText(error));
+  const type = (interaction.options.getString("type") as LeaderboardType) || "berries";
+  const name = interaction.options.getString("name") || undefined;
+
+  if ((type === "idol" || type === "group") && !name) {
     return interaction.reply({
-      content: "I couldn't load the leaderboard right now. Please try again later.",
+      content: `${EMOJIS.strawberry} Please provide a name when using idol or group leaderboard.`,
       flags: MessageFlags.Ephemeral,
     });
   }
 
-  const message = await interaction.reply({
-    embeds: [initialEmbed],
-    components: [buildLeaderboardButtons("berries")],
-    allowedMentions: { parse: [] },
-    fetchReply: true,
-  });
+  await interaction.deferReply();
 
-  const collector = message.createMessageComponentCollector({
-    componentType: ComponentType.Button,
-    time: LEADERBOARD_TIMEOUT,
-    filter: (buttonInteraction) =>
-      buttonInteraction.customId.startsWith("leaderboard:"),
-  });
+  try {
+    const embed = await buildLeaderboardEmbed(interaction, type, name);
 
-  let activeBoard: LeaderboardType = "berries";
-  let updating = false;
+    // Only show buttons for global boards
+    if (type === "berries" || type === "cards") {
+      const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder()
+          .setCustomId("leaderboard:berries")
+          .setLabel("Berries")
+          .setStyle(type === "berries" ? ButtonStyle.Primary : ButtonStyle.Secondary),
+        new ButtonBuilder()
+          .setCustomId("leaderboard:cards")
+          .setLabel("Card Copies")
+          .setStyle(type === "cards" ? ButtonStyle.Primary : ButtonStyle.Secondary),
+      );
 
-  collector.on("collect", async (buttonInteraction) => {
-    if (updating) {
-      await buttonInteraction.deferUpdate();
-      return;
-    }
-
-    const requestedBoard =
-      buttonInteraction.customId === "leaderboard:cards" ? "cards" : "berries";
-    updating = true;
-    activeBoard = requestedBoard;
-
-    try {
-      await buttonInteraction.deferUpdate();
-      const embed = await buildLeaderboardEmbed(interaction, requestedBoard);
-      await interaction.editReply({
+      const message = await interaction.editReply({
         embeds: [embed],
-        components: [buildLeaderboardButtons(requestedBoard)],
-        allowedMentions: { parse: [] },
+        components: [row],
       });
-    } catch (error) {
-      console.error("Could not switch leaderboard view:", errorText(error));
-      await interaction
-        .editReply({
-          content: "I couldn't load that leaderboard right now. Please try again.",
-          embeds: [],
-          components: [buildLeaderboardButtons(requestedBoard)],
-          allowedMentions: { parse: [] },
-        })
-        .catch(() => {});
-    } finally {
-      updating = false;
-    }
-  });
 
-  collector.on("end", async () => {
-    await interaction
-      .editReply({
-        components: [buildLeaderboardButtons(activeBoard, true)],
-      })
-      .catch(() => {});
-  });
+      const collector = message.createMessageComponentCollector({
+        componentType: ComponentType.Button,
+        time: LEADERBOARD_TIMEOUT,
+        filter: (i) => i.user.id === interaction.user.id,
+      });
+
+      collector.on("collect", async (i) => {
+        const newType = i.customId === "leaderboard:cards" ? "cards" : "berries";
+        await i.deferUpdate();
+
+        const newEmbed = await buildLeaderboardEmbed(interaction, newType);
+        const newRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
+          new ButtonBuilder()
+            .setCustomId("leaderboard:berries")
+            .setLabel("Berries")
+            .setStyle(newType === "berries" ? ButtonStyle.Primary : ButtonStyle.Secondary),
+          new ButtonBuilder()
+            .setCustomId("leaderboard:cards")
+            .setLabel("Card Copies")
+            .setStyle(newType === "cards" ? ButtonStyle.Primary : ButtonStyle.Secondary),
+        );
+
+        await interaction.editReply({
+          embeds: [newEmbed],
+          components: [newRow],
+        });
+      });
+    } else {
+      await interaction.editReply({ embeds: [embed] });
+    }
+  } catch (error) {
+    console.error("Leaderboard error:", error);
+    await interaction.editReply({
+      content: `${EMOJIS.strawberry} Failed to load leaderboard.`,
+    });
+  }
 }
