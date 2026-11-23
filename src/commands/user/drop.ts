@@ -132,7 +132,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       .setColor(0xff6b81)
       .setTitle(`${EMOJIS.strawberryA1} ${interaction.user.username}'s Drop!`)
       .setDescription(
-        "3 cards were dropped!",
+        "Three cards were dropped!",
       )
       .setFields(
         dropped.map((card, index) => {

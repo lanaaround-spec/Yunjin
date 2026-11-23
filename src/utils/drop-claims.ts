@@ -224,7 +224,7 @@ export async function handleSharedDropClaim(
     const reservedMessage = await message.edit({
       components: claimedRows,
       embeds: [claimedEmbed],
-      attachments: retainedAttachments(message),
+      files: message.attachments.map((a) => a), // keep the image
     });
 
     const previousOtherDropClaim = user.last_other_drop_claim ?? null;
@@ -242,7 +242,7 @@ export async function handleSharedDropClaim(
         .edit({
           components: originalRows,
           embeds: originalEmbeds,
-          attachments: retainedAttachments(message),
+          files: message.attachments.map((a) => a),
         })
         .catch((rollbackError) => {
           console.error("Could not release a failed shared-drop claim:", errorText(rollbackError));
@@ -381,7 +381,9 @@ function cloneButtonRows(
         parsed.slot === update.slot
       ) {
         button
-          .setCustomId(`shared_drop:claimed:${update.slot}:${update.userId}:${update.creatorId}:${update.createdAtMs}`)
+          .setCustomId(
+            `shared_drop:claimed:${update.slot}:${update.userId}:${update.creatorId}:${update.createdAtMs}`,
+          )
           .setLabel(`Claimed #${update.slot + 1}`)
           .setDisabled(true);
       } else if (
@@ -477,10 +479,6 @@ async function markDropExpired(
   await closeDropWithResults(message, expiredEmbed, resultsEmbed);
 }
 
-function retainedAttachments(message: Message) {
-  return message.attachments.map((attachment) => ({ id: attachment.id }));
-}
-
 async function closeDropWithResults(
   message: Message,
   finalDropEmbed: EmbedBuilder,
@@ -491,14 +489,19 @@ async function closeDropWithResults(
     message.attachments.first();
   const sourceImageUrl = message.embeds[0]?.image?.url;
   const collageUrl = getDropCollageUrl(attachment?.url, sourceImageUrl);
-  if (collageUrl) resultsEmbed.setImage(collageUrl);
 
-  const closedMessage = await message.edit({
+  if (collageUrl) {
+    finalDropEmbed.setImage(collageUrl);
+    resultsEmbed.setImage(collageUrl);
+  }
+
+  await message.edit({
     components: [],
     embeds: [finalDropEmbed],
-    attachments: retainedAttachments(message),
+    files: attachment ? [attachment] : [],
   });
-  await closedMessage.reply({
+
+  await message.reply({
     embeds: [resultsEmbed],
     allowedMentions: { parse: [] },
   });
@@ -520,9 +523,18 @@ function buildClaimedEmbed(
 
   fields[claimedSlot] = {
     ...field,
-    value: field.value.replace("Status: Available", `Status: Claimed by <@${userId}>`),
+    value: field.value.replace(
+      "Status: Available",
+      `Status: Claimed by <@${userId}>`,
+    ),
   };
   embed.setFields(fields);
+
+  // Keep the original collage image
+  const originalImage = message.embeds[0]?.image?.url;
+  if (originalImage) {
+    embed.setImage(originalImage);
+  }
 
   const claimedSlots = new Set<number>([claimedSlot]);
   for (const button of buttons) {
