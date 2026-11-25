@@ -12,7 +12,6 @@ import {
   buildSharedDropRow,
   scheduleSharedDropExpiry,
 } from "../../utils/drop-claims";
-import { formatRarity } from "../../utils/rarity";
 import { EMOJIS, COOLDOWNS } from "../../config";
 import type { Card } from "../../types";
 
@@ -101,6 +100,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       });
     }
 
+    // Shuffle and pick 3 cards
     const shuffled = [...cards] as Card[];
     for (let index = shuffled.length - 1; index > 0; index--) {
       const swapIndex = Math.floor(Math.random() * (index + 1));
@@ -110,9 +110,11 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       ];
     }
     const dropped = shuffled.slice(0, 3);
+
     const attachment = new AttachmentBuilder(await mergeCards(dropped), {
       name: "drop.png",
     });
+
     const createdAtMs = Date.now();
 
     let row: ReturnType<typeof buildSharedDropRow>;
@@ -128,34 +130,40 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       });
     }
 
+    // Clean card list
+    const cardList = dropped
+      .map((card, index) => {
+        const era = card.era?.trim() || "Unknown";
+        return `**${index + 1}.** __${card.idol}__ **${card.group}** — ${era} (Rarity ${card.rarity})`;
+      })
+      .join("\n");
+
     const embed = new EmbedBuilder()
       .setColor(0xff6b81)
       .setTitle(`${EMOJIS.strawberryA1} ${interaction.user.username}'s Drop!`)
       .setDescription(
-        "Three cards were dropped!",
-      )
-      .setFields(
-        dropped.map((card, index) => {
-          const eraLabel = card.era?.trim() || "Not set";
-          return {
-            name: `Card ${index + 1}: ${card.idol}`,
-            value:
-              `Code: \`${card.card_code}\`\n` +
-              `Rarity: ${formatRarity(card.rarity)}\n` +
-              `Era: ${eraLabel}\n` +
-              "Status: Available",
-            inline: true,
-          };
-        }),
+        `${cardList}\n\nClick a button below to claim a card!`
       )
       .setImage("attachment://drop.png")
       .setFooter({ text: `Started by ${interaction.user.username}` });
 
+    // First send with the file
     const dropMessage = await interaction.editReply({
       embeds: [embed],
       files: [attachment],
       components: [row],
     });
+
+    // Immediately re-edit using the CDN URL so only one image shows (inside the embed)
+    const imageUrl = dropMessage.attachments.first()?.url;
+    if (imageUrl) {
+      embed.setImage(imageUrl);
+      await dropMessage.edit({
+        embeds: [embed],
+        components: [row],
+        // no files → removes the duplicate image
+      });
+    }
 
     recentSuccessfulDrops.set(userId, createdAtMs);
     const cleanupTimer = setTimeout(() => {
