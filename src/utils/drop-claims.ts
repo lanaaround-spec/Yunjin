@@ -221,10 +221,15 @@ export async function handleSharedDropClaim(
       interaction.user.id,
     );
 
+    // Re-attach the drop image so attachment://drop.png keeps working
+    const dropAttachment =
+      message.attachments.find((a) => a.name === "drop.png") ||
+      message.attachments.first();
+
     const reservedMessage = await message.edit({
       components: claimedRows,
       embeds: [claimedEmbed],
-      files: message.attachments.map((a) => a), // keep the image
+      files: dropAttachment ? [dropAttachment] : [],
     });
 
     const previousOtherDropClaim = user.last_other_drop_claim ?? null;
@@ -242,7 +247,7 @@ export async function handleSharedDropClaim(
         .edit({
           components: originalRows,
           embeds: originalEmbeds,
-          files: message.attachments.map((a) => a),
+          files: dropAttachment ? [dropAttachment] : [],
         })
         .catch((rollbackError) => {
           console.error("Could not release a failed shared-drop claim:", errorText(rollbackError));
@@ -269,10 +274,11 @@ export async function handleSharedDropClaim(
         reservedMessage.components,
         false,
       );
-      await closeDropWithResults(reservedMessage, claimedEmbed, resultsEmbed)
-        .catch((error) => {
+      await closeDropWithResults(reservedMessage, claimedEmbed, resultsEmbed).catch(
+        (error) => {
           console.error("Could not post shared-drop results:", errorText(error));
-        });
+        },
+      );
     }
 
     const rewardEmbed = new EmbedBuilder()
@@ -296,9 +302,7 @@ export async function handleSharedDropClaim(
       .includes("last_other_drop_claim")
       ? "The separate drop-claim timer needs its database update. Ask a moderator to run the drop cooldown migration."
       : "The claim could not be completed. Please try again.";
-    await interaction
-      .editReply(claimMessage)
-      .catch(() => {});
+    await interaction.editReply(claimMessage).catch(() => {});
   } finally {
     busyMessages.delete(messageId);
     busyUsers.delete(interaction.user.id);
@@ -470,6 +474,9 @@ async function markDropExpired(
     "This drop expired after 30 seconds. Cards already claimed stay with their owners.",
   );
 
+  // Keep image inside the embed
+  expiredEmbed.setImage("attachment://drop.png");
+
   const resultsEmbed = buildDropResultsEmbed(
     expiredEmbed.toJSON(),
     message.components,
@@ -484,25 +491,23 @@ async function closeDropWithResults(
   finalDropEmbed: EmbedBuilder,
   resultsEmbed: EmbedBuilder,
 ): Promise<void> {
-  const attachment =
+  const dropAttachment =
     message.attachments.find((item) => item.name === "drop.png") ??
     message.attachments.first();
-  const sourceImageUrl = message.embeds[0]?.image?.url;
-  const collageUrl = getDropCollageUrl(attachment?.url, sourceImageUrl);
 
-  if (collageUrl) {
-    finalDropEmbed.setImage(collageUrl);
-    resultsEmbed.setImage(collageUrl);
-  }
+  // Keep using the attachment inside the embed
+  finalDropEmbed.setImage("attachment://drop.png");
+  resultsEmbed.setImage("attachment://drop.png");
 
   await message.edit({
     components: [],
     embeds: [finalDropEmbed],
-    files: attachment ? [attachment] : [],
+    files: dropAttachment ? [dropAttachment] : [],
   });
 
   await message.reply({
     embeds: [resultsEmbed],
+    files: dropAttachment ? [dropAttachment] : [],
     allowedMentions: { parse: [] },
   });
 }
@@ -530,17 +535,15 @@ function buildClaimedEmbed(
   };
   embed.setFields(fields);
 
-  // Keep the original collage image
-  const originalImage = message.embeds[0]?.image?.url;
-  if (originalImage) {
-    embed.setImage(originalImage);
-  }
+  // Always point the embed image to the attachment
+  embed.setImage("attachment://drop.png");
 
   const claimedSlots = new Set<number>([claimedSlot]);
   for (const button of buttons) {
     const parsed = button.customId ? parseDropButton(button.customId) : null;
     if (parsed?.state === "claimed") claimedSlots.add(parsed.slot);
   }
+
   embed.setDescription(
     claimedSlots.size === 3
       ? "All three cards have been claimed."

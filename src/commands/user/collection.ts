@@ -1,75 +1,163 @@
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from "discord.js";
+import {
+  SlashCommandBuilder,
+  ChatInputCommandInteraction,
+  EmbedBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ComponentType,
+  AttachmentBuilder,
+} from "discord.js";
 import { supabase } from "../../utils/supabase";
 import { getOrCreateUser } from "../../utils/economy";
+import { createCollectionGrid } from "../../utils/cards";
 import { EMOJIS } from "../../config";
+import type { Card } from "../../types";
+
+const CARDS_PER_PAGE = 12; // 4x3
 
 export const data = new SlashCommandBuilder()
   .setName("collection")
-  .setDescription("View your collection progress")
+  .setDescription("View your collection progress for a group, idol, or era")
   .addStringOption((opt) =>
-    opt.setName("type")
-      .setDescription("What to check progress for")
-      .setRequired(true)
-      .addChoices(
-        { name: "Group", value: "group" },
-        { name: "Idol", value: "idol" },
-        { name: "Era", value: "era" }
-      )
+    opt.setName("group").setDescription("Group name").setRequired(false)
   )
   .addStringOption((opt) =>
-    opt.setName("name").setDescription("Name of the group / idol / era").setRequired(true)
+    opt.setName("idol").setDescription("Idol name").setRequired(false)
+  )
+  .addStringOption((opt) =>
+    opt.setName("era").setDescription("Era / concept name").setRequired(false)
+  )
+  .addUserOption((opt) =>
+    opt.setName("user").setDescription("View another user's collection").setRequired(false)
   );
 
 export async function execute(interaction: ChatInputCommandInteraction) {
-  const type = interaction.options.getString("type", true);
-  const name = interaction.options.getString("name", true);
-  const userId = interaction.user.id;
+  const groupFilter = interaction.options.getString("group");
+  const idolFilter = interaction.options.getString("idol");
+  const eraFilter = interaction.options.getString("era");
+  const target = interaction.options.getUser("user") || interaction.user;
 
-  await getOrCreateUser(userId);
-
-  // Get all cards matching the filter
-  let cardQuery = supabase.from("cards").select("card_code, idol, group, era, rarity");
-
-  if (type === "group") cardQuery = cardQuery.ilike("group", name);
-  if (type === "idol") cardQuery = cardQuery.ilike("idol", name);
-  if (type === "era") cardQuery = cardQuery.ilike("era", name);
-
-  const { data: allCards, error } = await cardQuery;
-
-  if (error || !allCards || allCards.length === 0) {
+  if (!groupFilter && !idolFilter && !eraFilter) {
     return interaction.reply({
-      content: `${EMOJIS.strawberry} No cards found for that ${type}.`,
+      content: `${EMOJIS.strawberry} Please provide at least a **group**, **idol**, or **era**.`,
       ephemeral: true,
     });
   }
 
-  // Get user's owned cards
-  const { data: owned } = await supabase
-    .from("inventory")
-    .select("card_code, quantity")
-    .eq("user_id", userId);
+  await interaction.deferReply();
+  await getOrCreateUser(target.id);
 
-  const ownedCodes = new Set((owned || []).map((o) => o.card_code));
-  const ownedCount = allCards.filter((c) => ownedCodes.has(c.card_code)).length;
+  // Build query
+  let query = supabase.from("cards").select("*");
+
+  if (groupFilter) query = query.ilike("group", `%${groupFilter}%`);
+  if (idolFilter) query = query.ilike("idol", `%${idolFilter}%`);
+  if (eraFilter) query = query.ilike("era", `%${eraFilter}%`);
+
+  const { data: allCards, error } = await query.order("rarity", {
+    ascending: false,
+  });
+
+  if (error || !allCards || allCards.length === 0) {
+    return interaction.editReply({
+      content: `${EMOJIS.strawberry} No cards found for that filter.`,
+    });
+  }
+
+  // Get user's owned cards
+  const { data: inv } = await supabase
+    .from("inventory")
+    .select("card_code")
+    .eq("user_id", target.id);
+
+  const ownedCodes = new Set((inv || []).map((i) => i.card_code));
+
   const total = allCards.length;
+  const ownedCount = allCards.filter((c) => ownedCodes.has(c.card_code)).length;
   const percent = Math.round((ownedCount / total) * 100);
 
-  const missing = allCards
-    .filter((c) => !ownedCodes.has(c.card_code))
-    .slice(0, 15)
-    .map((c) => `• **${c.idol}** \`${c.card_code}\` (${c.rarity})`);
+  // Build title
+  const titleParts: string[] = [];
+  if (groupFilter) titleParts.push(groupFilter);
+  if (idolFilter) titleParts.push(idolFilter);
+  if (eraFilter) titleParts.push(eraFilter);
+  const title = `${titleParts.join(" • ")} Collection`;
 
-  const embed = new EmbedBuilder()
-    .setColor(0xff6b81)
-    .setTitle(`${EMOJIS.strawberryA1} Collection Progress`)
-    .setDescription(
-      `**${type.charAt(0).toUpperCase() + type.slice(1)}:** ${name}\n` +
-      `Progress: **${ownedCount}/${total}** (${percent}%)\n\n` +
-      (missing.length > 0
-        ? `**Missing:**\n${missing.join("\n")}`
-        : `${EMOJIS.strawberryA1} You own every card!`)
-    )
-    .setFooter({ text: "Yunjin Card Bot" });
+  const totalPages = Math.ceil(allCards.length / CARDS_PER_PAGE);
+  let currentPage = 0;
 
-  await interaction.reply({ embeds: [embed] });
+  const generatePage = async (page: number) => {
+    const start = page * CARDS_PER_PAGE;
+    const pageCards = allCards.slice(start, start + CARDS_PER_PAGE) as Card[];
+
+    const buffer = await createCollectionGrid(pageCards, ownedCodes);
+    const attachment = new AttachmentBuilder(buffer, {
+      name: "collection.png",
+    });
+
+    const embed = new EmbedBuilder()
+      .setColor(0xff6b81)
+      .setTitle(`${EMOJIS.strawberryA1} ${title}`)
+      .setDescription(`Collected: **${ownedCount}/${total}** — **${percent}%**`)
+      .setImage("attachment://collection.png")
+      .setFooter({
+        text: `Page ${page + 1}/${totalPages} • Requested by ${interaction.user.username}`,
+      });
+
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId("col_prev")
+        .setLabel("Previous")
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(page === 0),
+      new ButtonBuilder()
+        .setCustomId("col_next")
+        .setLabel("Next")
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(page >= totalPages - 1),
+    );
+
+    return {
+      embed,
+      files: [attachment],
+      components: totalPages > 1 ? [row] : [],
+    };
+  };
+
+  const initial = await generatePage(currentPage);
+
+  const message = await interaction.editReply({
+    embeds: [initial.embed],
+    files: initial.files,
+    components: initial.components,
+  });
+
+  if (totalPages <= 1) return;
+
+  const collector = message.createMessageComponentCollector({
+    componentType: ComponentType.Button,
+    time: 120_000,
+    filter: (i) => i.user.id === interaction.user.id,
+  });
+
+  collector.on("collect", async (i) => {
+    if (i.customId === "col_prev" && currentPage > 0) currentPage--;
+    else if (i.customId === "col_next" && currentPage < totalPages - 1)
+      currentPage++;
+    else return i.deferUpdate();
+
+    await i.deferUpdate();
+    const pageData = await generatePage(currentPage);
+
+    await interaction.editReply({
+      embeds: [pageData.embed],
+      files: pageData.files,
+      components: pageData.components,
+    });
+  });
+
+  collector.on("end", async () => {
+    await interaction.editReply({ components: [] }).catch(() => {});
+  });
 }

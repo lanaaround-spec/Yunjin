@@ -6,6 +6,13 @@ const CARD_HEIGHT = 400;
 const PADDING = 20;
 const GAP = 16;
 
+// Collection grid settings (4x3)
+const COLLECTION_CARD_WIDTH = 200;
+const COLLECTION_CARD_HEIGHT = 280;
+const COLLECTION_GAP = 12;
+const COLS = 4;
+const ROWS = 3;
+
 type CardLayout = "grid" | "horizontal";
 
 export async function mergeCards(
@@ -24,6 +31,7 @@ export async function mergeCards(
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext("2d");
 
+  // Transparent background
   ctx.clearRect(0, 0, width, height);
 
   for (let i = 0; i < count; i++) {
@@ -37,28 +45,87 @@ export async function mergeCards(
 
     try {
       const img = await loadImage(card.image_url);
+
+      // Rounded corners only (no border)
       roundRect(ctx, x, y, CARD_WIDTH, CARD_HEIGHT, 16);
       ctx.save();
       ctx.clip();
       ctx.drawImage(img, x, y, CARD_WIDTH, CARD_HEIGHT);
       ctx.restore();
-
-      ctx.strokeStyle = "rgba(255,255,255,0.18)";
-      ctx.lineWidth = 2;
-      roundRect(ctx, x, y, CARD_WIDTH, CARD_HEIGHT, 16);
-      ctx.stroke();
     } catch {
-      ctx.strokeStyle = "rgba(255,255,255,0.18)";
-      ctx.lineWidth = 2;
+      // Fallback if image fails
+      ctx.fillStyle = "#2a2a2a";
       roundRect(ctx, x, y, CARD_WIDTH, CARD_HEIGHT, 16);
-      ctx.stroke();
+      ctx.fill();
     }
   }
 
   return canvas.toBuffer("image/png");
 }
 
-function roundRect(ctx: any, x: number, y: number, w: number, h: number, r: number) {
+/**
+ * Creates a 4x3 collection progress grid.
+ * Owned cards = full color
+ * Unowned cards = greyscale
+ * Background = transparent
+ * No borders
+ */
+export async function createCollectionGrid(
+  allCards: Card[],
+  ownedCodes: Set<string>,
+): Promise<Buffer> {
+  const width = COLS * COLLECTION_CARD_WIDTH + (COLS + 1) * COLLECTION_GAP;
+  const height = ROWS * COLLECTION_CARD_HEIGHT + (ROWS + 1) * COLLECTION_GAP;
+
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext("2d");
+
+  // Transparent background
+  ctx.clearRect(0, 0, width, height);
+
+  for (let i = 0; i < Math.min(allCards.length, COLS * ROWS); i++) {
+    const card = allCards[i];
+    const col = i % COLS;
+    const row = Math.floor(i / COLS);
+    const x = COLLECTION_GAP + col * (COLLECTION_CARD_WIDTH + COLLECTION_GAP);
+    const y = COLLECTION_GAP + row * (COLLECTION_CARD_HEIGHT + COLLECTION_GAP);
+
+    try {
+      const img = await loadImage(card.image_url);
+
+      // Greyscale if not owned
+      if (!ownedCodes.has(card.card_code)) {
+        ctx.filter = "grayscale(100%) brightness(0.7)";
+      } else {
+        ctx.filter = "none";
+      }
+
+      // Rounded corners only (no border)
+      roundRect(ctx, x, y, COLLECTION_CARD_WIDTH, COLLECTION_CARD_HEIGHT, 12);
+      ctx.save();
+      ctx.clip();
+      ctx.drawImage(img, x, y, COLLECTION_CARD_WIDTH, COLLECTION_CARD_HEIGHT);
+      ctx.restore();
+      ctx.filter = "none";
+    } catch {
+      // Fallback if image fails to load
+      ctx.fillStyle = "#2a2a2a";
+      roundRect(ctx, x, y, COLLECTION_CARD_WIDTH, COLLECTION_CARD_HEIGHT, 12);
+      ctx.fill();
+    }
+  }
+
+  return canvas.toBuffer("image/png");
+}
+
+function roundRect(
+  ctx: any,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
