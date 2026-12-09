@@ -147,12 +147,25 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       .setImage("attachment://drop.png")
       .setFooter({ text: `Started by ${interaction.user.username}` });
 
-    // Send once — clean version (no re-edit)
+    // 1. Send with the file
     const dropMessage = await interaction.editReply({
       embeds: [embed],
       files: [attachment],
       components: [row],
     });
+
+    // 2. Wait a moment, then switch to CDN URL and remove the attachment
+    await new Promise((r) => setTimeout(r, 500));
+
+    const imageUrl = dropMessage.attachments.first()?.url;
+    if (imageUrl) {
+      embed.setImage(imageUrl);
+      await dropMessage.edit({
+        embeds: [embed],
+        components: [row],
+        files: [], // explicitly remove attachments
+      });
+    }
 
     recentSuccessfulDrops.set(userId, createdAtMs);
     const cleanupTimer = setTimeout(() => {
