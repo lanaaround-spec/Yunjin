@@ -30,12 +30,21 @@ export async function mergeCards(
 
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext("2d");
-
-  // Transparent background
   ctx.clearRect(0, 0, width, height);
 
+  // Load all images in parallel (big speed improvement)
+  const images = await Promise.all(
+    cards.slice(0, count).map(async (card) => {
+      try {
+        return await loadImage(card.image_url);
+      } catch {
+        return null;
+      }
+    }),
+  );
+
   for (let i = 0; i < count; i++) {
-    const card = cards[i];
+    const img = images[i];
     const column = i % columns;
     const row = Math.floor(i / columns);
     const cardsInRow = Math.min(columns, count - row * columns);
@@ -43,17 +52,14 @@ export async function mergeCards(
     const x = PADDING + rowOffset + column * (CARD_WIDTH + GAP);
     const y = PADDING + row * (CARD_HEIGHT + GAP);
 
-    try {
-      const img = await loadImage(card.image_url);
-
-      // Rounded corners only (no border)
+    if (img) {
       roundRect(ctx, x, y, CARD_WIDTH, CARD_HEIGHT, 16);
       ctx.save();
       ctx.clip();
       ctx.drawImage(img, x, y, CARD_WIDTH, CARD_HEIGHT);
       ctx.restore();
-    } catch {
-      // Fallback if image fails
+    } else {
+      // Fallback
       ctx.fillStyle = "#2a2a2a";
       roundRect(ctx, x, y, CARD_WIDTH, CARD_HEIGHT, 16);
       ctx.fill();
@@ -79,36 +85,41 @@ export async function createCollectionGrid(
 
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext("2d");
-
-  // Transparent background
   ctx.clearRect(0, 0, width, height);
+
+  // Load images in parallel
+  const images = await Promise.all(
+    allCards.slice(0, COLS * ROWS).map(async (card) => {
+      try {
+        return await loadImage(card.image_url);
+      } catch {
+        return null;
+      }
+    }),
+  );
 
   for (let i = 0; i < Math.min(allCards.length, COLS * ROWS); i++) {
     const card = allCards[i];
+    const img = images[i];
     const col = i % COLS;
     const row = Math.floor(i / COLS);
     const x = COLLECTION_GAP + col * (COLLECTION_CARD_WIDTH + COLLECTION_GAP);
     const y = COLLECTION_GAP + row * (COLLECTION_CARD_HEIGHT + COLLECTION_GAP);
 
-    try {
-      const img = await loadImage(card.image_url);
-
-      // Greyscale if not owned
+    if (img) {
       if (!ownedCodes.has(card.card_code)) {
         ctx.filter = "grayscale(100%) brightness(0.7)";
       } else {
         ctx.filter = "none";
       }
 
-      // Rounded corners only (no border)
       roundRect(ctx, x, y, COLLECTION_CARD_WIDTH, COLLECTION_CARD_HEIGHT, 12);
       ctx.save();
       ctx.clip();
       ctx.drawImage(img, x, y, COLLECTION_CARD_WIDTH, COLLECTION_CARD_HEIGHT);
       ctx.restore();
       ctx.filter = "none";
-    } catch {
-      // Fallback if image fails to load
+    } else {
       ctx.fillStyle = "#2a2a2a";
       roundRect(ctx, x, y, COLLECTION_CARD_WIDTH, COLLECTION_CARD_HEIGHT, 12);
       ctx.fill();
