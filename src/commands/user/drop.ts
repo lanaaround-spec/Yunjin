@@ -147,23 +147,12 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       .setImage("attachment://drop.png")
       .setFooter({ text: `Started by ${interaction.user.username}` });
 
-    // First send with the file
+    // Send once — clean version (no re-edit)
     const dropMessage = await interaction.editReply({
       embeds: [embed],
       files: [attachment],
       components: [row],
     });
-
-    // Immediately re-edit using the CDN URL so only one image shows (inside the embed)
-    const imageUrl = dropMessage.attachments.first()?.url;
-    if (imageUrl) {
-      embed.setImage(imageUrl);
-      await dropMessage.edit({
-        embeds: [embed],
-        components: [row],
-        // no files → removes the duplicate image
-      });
-    }
 
     recentSuccessfulDrops.set(userId, createdAtMs);
     const cleanupTimer = setTimeout(() => {
