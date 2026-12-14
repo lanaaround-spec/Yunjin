@@ -1,7 +1,6 @@
 import {
   SlashCommandBuilder,
   ChatInputCommandInteraction,
-  AttachmentBuilder,
   EmbedBuilder,
   MessageFlags,
 } from "discord.js";
@@ -111,9 +110,32 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     }
     const dropped = shuffled.slice(0, 3);
 
-    const attachment = new AttachmentBuilder(await mergeCards(dropped), {
-      name: "drop.png",
-    });
+    // Generate the image
+    const imageBuffer = await mergeCards(dropped);
+
+    // Upload to Supabase Storage
+    const fileName = `drop-${userId}-${Date.now()}.png`;
+
+    const { error: uploadError } = await supabase.storage
+      .from("drops")
+      .upload(fileName, imageBuffer, {
+        contentType: "image/png",
+        upsert: false,
+      });
+
+    if (uploadError) {
+      console.error("Failed to upload drop image:", uploadError.message);
+      return interaction.editReply({
+        content: `${EMOJIS.strawberry} Failed to upload the drop image. Please try again.`,
+      });
+    }
+
+    // Get the public URL
+    const { data: publicUrlData } = supabase.storage
+      .from("drops")
+      .getPublicUrl(fileName);
+
+    const imageUrl = publicUrlData.publicUrl;
 
     const createdAtMs = Date.now();
 
@@ -144,13 +166,12 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       .setDescription(
         `${cardList}\n\nClick a button below to claim a card!`
       )
-      .setImage("attachment://drop.png")
+      .setImage(imageUrl) // ← clean public URL
       .setFooter({ text: `Started by ${interaction.user.username}` });
 
-    // Simple + reliable send
+    // Send with NO files/attachments
     const dropMessage = await interaction.editReply({
       embeds: [embed],
-      files: [attachment],
       components: [row],
     });
 
