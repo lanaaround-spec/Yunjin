@@ -138,34 +138,40 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       })
       .join("\n");
 
+    // Build the embed (no attachment:// this time)
     const embed = new EmbedBuilder()
       .setColor(0xff6b81)
       .setTitle(`${EMOJIS.strawberryA1} ${interaction.user.username}'s Drop!`)
       .setDescription(
         `${cardList}\n\nClick a button below to claim a card!`
       )
-      .setImage("attachment://drop.png")
       .setFooter({ text: `Started by ${interaction.user.username}` });
 
-    // 1. Send with the file
+    // 1. Send ONLY the file first (no embed yet)
     const dropMessage = await interaction.editReply({
-      embeds: [embed],
+      content: "Preparing drop...",
       files: [attachment],
-      components: [row],
+      components: [],
     });
 
-    // 2. Wait a moment, then switch to CDN URL and remove the attachment
-    await new Promise((r) => setTimeout(r, 500));
-
+    // 2. Get the CDN URL
     const imageUrl = dropMessage.attachments.first()?.url;
-    if (imageUrl) {
-      embed.setImage(imageUrl);
-      await dropMessage.edit({
-        embeds: [embed],
-        components: [row],
-        files: [], // explicitly remove attachments
+
+    if (!imageUrl) {
+      return interaction.editReply({
+        content: `${EMOJIS.strawberry} Failed to upload the drop image. Please try again.`,
       });
     }
+
+    // 3. Replace everything with a clean embed + buttons (no files left)
+    embed.setImage(imageUrl);
+
+    await dropMessage.edit({
+      content: null,
+      embeds: [embed],
+      components: [row],
+      files: [],
+    });
 
     recentSuccessfulDrops.set(userId, createdAtMs);
     const cleanupTimer = setTimeout(() => {
