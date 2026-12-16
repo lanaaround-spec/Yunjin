@@ -12,7 +12,6 @@ export const data = new SlashCommandBuilder()
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
 
 export async function execute(interaction: ChatInputCommandInteraction) {
-  // Extra safety check
   if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
     return interaction.reply({
       content: "You need Administrator permission to use this command.",
@@ -43,7 +42,6 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   for (const card of cards) {
     const oldUrl = card.image_url;
 
-    // Skip if already on Supabase
     if (!oldUrl || oldUrl.includes("supabase.co/storage")) {
       skipped++;
       continue;
