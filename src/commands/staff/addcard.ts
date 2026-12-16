@@ -1,6 +1,10 @@
-import { SlashCommandBuilder, ChatInputCommandInteraction } from "discord.js";
+import {
+  SlashCommandBuilder,
+  ChatInputCommandInteraction,
+  EmbedBuilder,
+} from "discord.js";
 import { supabase } from "../../utils/supabase";
-import { config, EMOJIS } from "../../config";
+import { EMOJIS } from "../../config";
 import { hasStaffRole } from "../../utils/permissions";
 
 export const data = new SlashCommandBuilder()
@@ -16,7 +20,10 @@ export const data = new SlashCommandBuilder()
     opt.setName("group").setDescription("Group name").setRequired(true)
   )
   .addIntegerOption((opt) =>
-    opt.setName("rarity").setDescription("Rarity level (1–5)").setRequired(true)
+    opt
+      .setName("rarity")
+      .setDescription("Rarity level (1–5)")
+      .setRequired(true)
       .setMinValue(1)
       .setMaxValue(5)
   )
@@ -30,7 +37,10 @@ export const data = new SlashCommandBuilder()
     opt.setName("designer").setDescription("Designer name (optional)").setRequired(false)
   )
   .addBooleanOption((opt) =>
-    opt.setName("droppable").setDescription("Can this card drop? (default: true)").setRequired(false)
+    opt
+      .setName("droppable")
+      .setDescription("Can this card drop? (default: true)")
+      .setRequired(false)
   );
 
 export async function execute(interaction: ChatInputCommandInteraction) {
@@ -46,8 +56,8 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   const group = interaction.options.getString("group", true);
   const rarity = interaction.options.getInteger("rarity", true);
   const image_url = interaction.options.getString("image_url", true);
-  const era = interaction.options.getString("era");
-  const designer = interaction.options.getString("designer");
+  const era = interaction.options.getString("era") || "Unknown";
+  const designer = interaction.options.getString("designer") || "Unknown";
   const droppable = interaction.options.getBoolean("droppable") ?? true;
 
   const { error } = await supabase.from("cards").insert({
@@ -68,8 +78,22 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     });
   }
 
-  await interaction.reply({
-    content: `${EMOJIS.strawberryA1} Successfully added **${idol}** (\`${card_code}\`)!`,
-    ephemeral: true,
-  });
+  const embed = new EmbedBuilder()
+    .setColor(0xff6b81)
+    .setTitle(`${EMOJIS.strawberryA1} New Card Added!`)
+    .setThumbnail(image_url)
+    .addFields(
+      { name: "Idol", value: idol, inline: true },
+      { name: "Group", value: group, inline: true },
+      { name: "Rarity", value: `⭐ ${rarity}`, inline: true },
+      { name: "Card Code", value: `\`${card_code}\``, inline: true },
+      { name: "Era", value: era, inline: true },
+      { name: "Designer", value: designer, inline: true },
+      { name: "Droppable", value: droppable ? "Yes" : "No", inline: true }
+    )
+    .setImage(image_url)
+    .setFooter({ text: `Added by ${interaction.user.username}` })
+    .setTimestamp();
+
+  await interaction.reply({ embeds: [embed] }); // ← not ephemeral
 }
