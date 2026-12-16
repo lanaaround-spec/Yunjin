@@ -23,7 +23,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
   const { data: cards, error } = await supabase
     .from("cards")
-    .select("id, card_code, image_url, idol, group");
+    .select("card_code, image_url, idol, group");
 
   if (error || !cards) {
     return interaction.editReply({
@@ -71,7 +71,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       const { error: updateError } = await supabase
         .from("cards")
         .update({ image_url: newUrl })
-        .eq("id", card.id);
+        .eq("card_code", card.card_code);
 
       if (updateError) throw updateError;
 
