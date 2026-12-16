@@ -79,20 +79,20 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   }
 
   const embed = new EmbedBuilder()
-  .setColor(0xff6b81)
-  .setTitle(`${EMOJIS.strawberryA1} New Card Added!`)
-  .setThumbnail(image_url)
-  .setDescription(
-    `**Idol:** ${idol}\n` +
-    `**Group:** ${group}\n` +
-    `**Rarity:** ⭐ ${rarity}\n` +
-    `**Era:** ${era}\n` +
-    `**Designer:** ${designer}\n` +
-    `**Droppable:** ${droppable ? "Yes" : "No"}\n` +
-    `**Card Code:** \`${card_code}\``
-  )
-  .setFooter({ text: `Added by ${interaction.user.username}` })
-  .setTimestamp();
+    .setColor(0xff6b81)
+    .setTitle(`${EMOJIS.strawberryA1} New Card Added!`)
+    .setThumbnail(image_url)
+    .setDescription(
+      `**Idol:** ${idol}\n` +
+      `**Group:** ${group}\n` +
+      `**Rarity:** ⭐ ${rarity}\n` +
+      `**Era:** ${era}\n` +
+      `**Designer:** ${designer}\n` +
+      `**Droppable:** ${droppable ? "Yes" : "No"}\n` +
+      `**Card Code:** \`${card_code}\``
+    )
+    .setFooter({ text: `Added by ${interaction.user.username}` })
+    .setTimestamp();
 
-  await interaction.reply({ embeds: [embed] }); // ← not ephemeral
+  await interaction.reply({ embeds: [embed] });
 }
