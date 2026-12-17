@@ -50,7 +50,6 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
   const card_code = interaction.options.getString("card_code", true);
 
-  // Build the update object only with provided fields
   const updates: any = {};
 
   const idol = interaction.options.getString("idol");
@@ -94,16 +93,15 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     .setColor(0xff6b81)
     .setTitle(`${EMOJIS.strawberryA1} Card Updated!`)
     .setThumbnail(data.image_url)
-    .addFields(
-      { name: "Idol", value: data.idol, inline: true },
-      { name: "Group", value: data.group, inline: true },
-      { name: "Rarity", value: `⭐ ${data.rarity}`, inline: true },
-      { name: "Card Code", value: `\`${data.card_code}\``, inline: true },
-      { name: "Era", value: data.era || "Unknown", inline: true },
-      { name: "Designer", value: data.designer || "Unknown", inline: true },
-      { name: "Droppable", value: data.droppable ? "Yes" : "No", inline: true }
+    .setDescription(
+      `**Idol:** ${data.idol}\n` +
+      `**Group:** ${data.group}\n` +
+      `**Rarity:** ${data.rarity}\n` +
+      `**Era:** ${data.era || "Unknown"}\n` +
+      `**Designer:** ${data.designer || "Unknown"}\n` +
+      `**Droppable:** ${data.droppable ? "Yes" : "No"}\n` +
+      `**Card Code:** \`${data.card_code}\``
     )
-    .setImage(data.image_url)
     .setFooter({ text: `Edited by ${interaction.user.username}` })
     .setTimestamp();
 
