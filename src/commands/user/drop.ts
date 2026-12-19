@@ -7,6 +7,7 @@ import {
 import { supabase } from "../../utils/supabase";
 import { getOrCreateUser, updateUser } from "../../utils/economy";
 import { mergeCards } from "../../utils/cards";
+import { pickWeightedCards } from "../../utils/random";
 import {
   buildSharedDropRow,
   scheduleSharedDropExpiry,
@@ -99,16 +100,8 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       });
     }
 
-    // Shuffle and pick 3 cards
-    const shuffled = [...cards] as Card[];
-    for (let index = shuffled.length - 1; index > 0; index--) {
-      const swapIndex = Math.floor(Math.random() * (index + 1));
-      [shuffled[index], shuffled[swapIndex]] = [
-        shuffled[swapIndex],
-        shuffled[index],
-      ];
-    }
-    const dropped = shuffled.slice(0, 3);
+    // Weighted pick (unique cards)
+    const dropped = pickWeightedCards(cards as Card[], 3, true);
 
     // Generate the image
     const imageBuffer = await mergeCards(dropped);
@@ -166,10 +159,9 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       .setDescription(
         `${cardList}\n\nClick a button below to claim a card!`
       )
-      .setImage(imageUrl) // ← clean public URL
+      .setImage(imageUrl)
       .setFooter({ text: `Started by ${interaction.user.username}` });
 
-    // Send with NO files/attachments
     const dropMessage = await interaction.editReply({
       embeds: [embed],
       components: [row],
