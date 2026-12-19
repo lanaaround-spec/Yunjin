@@ -14,6 +14,7 @@ import {
 import { getOrCreateUser, updateUser } from "../../utils/economy";
 import { supabase } from "../../utils/supabase";
 import { mergeCards } from "../../utils/cards";
+import { pickWeightedCards } from "../../utils/random";
 import { EMOJIS } from "../../config";
 import { Card } from "../../types";
 
@@ -189,7 +190,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     let query = supabase.from("cards").select("*").eq("droppable", true);
 
     if (pack.type === "rarity5") {
-      query = query.eq("rarity", "5");
+      query = query.eq("rarity", 5);
     }
 
     const { data: cards } = await query;
@@ -224,11 +225,17 @@ async function processPack(
     berries: user.berries - pack.price,
   });
 
-  // Pick exactly the number of cards (with replacement if needed)
-  const chosen: Card[] = [];
-  for (let i = 0; i < pack.cards; i++) {
-    const card = pool[Math.floor(Math.random() * pool.length)];
-    chosen.push(card);
+  let chosen: Card[];
+
+  if (pack.type === "rarity5") {
+    // Pure random for dedicated rarity 5 packs
+    chosen = [];
+    for (let i = 0; i < pack.cards; i++) {
+      chosen.push(pool[Math.floor(Math.random() * pool.length)]);
+    }
+  } else {
+    // Weighted rates + allow duplicates
+    chosen = pickWeightedCards(pool, pack.cards, false);
   }
 
   // Add to inventory
@@ -260,7 +267,10 @@ async function processPack(
   const attachment = new AttachmentBuilder(buffer, { name: "pack.png" });
 
   const cardList = chosen
-    .map((c) => `• **${c.idol}** (\`${c.card_code}\`) • ${c.era || "Unknown"} • R${c.rarity}`)
+    .map(
+      (c) =>
+        `• **${c.idol}** (\`${c.card_code}\`) • ${c.era || "Unknown"} • R${c.rarity}`
+    )
     .join("\n");
 
   const resultEmbed = new EmbedBuilder()
