@@ -1,11 +1,11 @@
 import type { Card } from "../types";
 
 const RARITY_WEIGHTS: Record<number, number> = {
-  1: 45,
-  2: 30,
-  3: 15,
-  4: 8,
-  5: 2,
+  1: 45, // Very common
+  2: 30, // Common
+  3: 15, // Uncommon
+  4: 8,  // Rare
+  5: 2,  // Very Rare
 };
 
 /**
@@ -18,7 +18,8 @@ export function pickWeightedCard(cards: Card[]): Card | null {
   let totalWeight = 0;
 
   for (const card of cards) {
-    const weight = RARITY_WEIGHTS[card.rarity] ?? 1;
+    const rarity = Number(card.rarity); // force to number
+    const weight = RARITY_WEIGHTS[rarity] ?? 1;
     weighted.push({ card, weight });
     totalWeight += weight;
   }
@@ -37,13 +38,15 @@ export function pickWeightedCard(cards: Card[]): Card | null {
 
 /**
  * Picks multiple cards using rarity weights
- * @param unique - if true, won't pick the same card twice
+ * @param unique - if true, won't pick the same card twice (good for drops)
  */
 export function pickWeightedCards(
   cards: Card[],
   count: number,
   unique: boolean = true
 ): Card[] {
+  if (cards.length === 0) return [];
+
   if (unique) {
     const pool = [...cards];
     const result: Card[] = [];
@@ -58,7 +61,9 @@ export function pickWeightedCards(
 
       // Remove so we don't pick the same card twice
       const index = pool.findIndex((c) => c.card_code === chosen.card_code);
-      if (index !== -1) pool.splice(index, 1);
+      if (index !== -1) {
+        pool.splice(index, 1);
+      }
     }
 
     return result;
