@@ -1,4 +1,13 @@
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from "discord.js";
+import {
+  SlashCommandBuilder,
+  ChatInputCommandInteraction,
+  EmbedBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ComponentType,
+  MessageFlags,
+} from "discord.js";
 import { supabase } from "../../utils/supabase";
 import { getOrCreateUser, updateUser } from "../../utils/economy";
 import { EMOJIS } from "../../config";
@@ -13,12 +22,16 @@ const SELL_PRICES: Record<string, number> = {
 
 export const data = new SlashCommandBuilder()
   .setName("sell")
-  .setDescription("Sell a card for berries")
+  .setDescription("Sell a single card by its code")
   .addStringOption((opt) =>
-    opt.setName("card_code").setDescription("Card code to sell").setRequired(true)
+    opt.setName("card_code").setDescription("Card code to sell").setRequired(true),
   )
   .addIntegerOption((opt) =>
-    opt.setName("amount").setDescription("How many to sell (default 1)").setRequired(false).setMinValue(1)
+    opt
+      .setName("amount")
+      .setDescription("How many copies to sell (default 1)")
+      .setRequired(false)
+      .setMinValue(1),
   );
 
 export async function execute(interaction: ChatInputCommandInteraction) {
@@ -37,48 +50,94 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
   if (!inv || inv.quantity < amount) {
     return interaction.reply({
-      content: `${EMOJIS.strawberry} You don't have enough of \`${cardCode}\`.`,
-      ephemeral: true,
+      content: `${EMOJIS.strawberry} You don't have enough copies of \`${cardCode}\`.`,
+      flags: MessageFlags.Ephemeral,
     });
   }
 
   const { data: card } = await supabase
     .from("cards")
-    .select("idol, rarity, card_code")
+    .select("*")
     .eq("card_code", cardCode)
     .single();
 
   if (!card) {
     return interaction.reply({
       content: `${EMOJIS.strawberry} Card not found.`,
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 
-  const pricePer = SELL_PRICES[card.rarity] || 100;
-  const total = pricePer * amount;
+  const pricePerCard = SELL_PRICES[String(card.rarity)] || 100;
+  const totalBerries = pricePerCard * amount;
 
-  // Remove cards
-  if (inv.quantity === amount) {
-    await supabase.from("inventory").delete().eq("id", inv.id);
-  } else {
-    await supabase
-      .from("inventory")
-      .update({ quantity: inv.quantity - amount })
-      .eq("id", inv.id);
-  }
-
-  // Add berries
-  await updateUser(userId, { berries: user.berries + total });
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId("sell_confirm")
+      .setLabel("Confirm Sell")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId("sell_cancel")
+      .setLabel("Cancel")
+      .setStyle(ButtonStyle.Secondary),
+  );
 
   const embed = new EmbedBuilder()
     .setColor(0xff6b81)
-    .setTitle(`${EMOJIS.strawberry} Card Sold!`)
+    .setTitle(`${EMOJIS.strawberry} Confirm Sell`)
     .setDescription(
-      `Sold **${amount}x ${card.idol}** (\`${card.card_code}\`) • Rarity ${card.rarity}\n` +
-      `Received: **${total.toLocaleString()}** berries`
+      `Sell **${amount}x ${card.idol}** (\`${card.card_code}\`)\n` +
+        `Rarity: ${card.rarity}\n\n` +
+        `You will receive **${totalBerries.toLocaleString()}** berries.\n\nThis cannot be undone.`,
     )
-    .setFooter({ text: `New balance: ${(user.berries + total).toLocaleString()} berries` });
+    .setThumbnail(card.image_url);
 
-  await interaction.reply({ embeds: [embed] });
+  const msg = await interaction.reply({
+    embeds: [embed],
+    components: [row],
+    flags: MessageFlags.Ephemeral,
+    fetchReply: true,
+  });
+
+  const collector = msg.createMessageComponentCollector({
+    componentType: ComponentType.Button,
+    time: 30_000,
+    filter: (i) => i.user.id === userId,
+  });
+
+  collector.on("collect", async (i) => {
+    if (i.customId === "sell_cancel") {
+      await i.update({ content: "Sell cancelled.", embeds: [], components: [] });
+      collector.stop();
+      return;
+    }
+
+    // Remove cards
+    if (inv.quantity === amount) {
+      await supabase.from("inventory").delete().eq("id", inv.id);
+    } else {
+      await supabase
+        .from("inventory")
+        .update({ quantity: inv.quantity - amount })
+        .eq("id", inv.id);
+    }
+
+    await updateUser(userId, { berries: user.berries + totalBerries });
+
+    await i.update({
+      content:
+        `${EMOJIS.strawberryA1} Sold **${amount}x ${card.idol}**!\n` +
+        `Received **${totalBerries.toLocaleString()}** berries.\n` +
+        `New balance: **${(user.berries + totalBerries).toLocaleString()}**`,
+      embeds: [],
+      components: [],
+    });
+    collector.stop();
+  });
+
+  collector.on("end", async (collected) => {
+    if (collected.size === 0) {
+      await interaction.editReply({ content: "Sell timed out.", embeds: [], components: [] }).catch(() => {});
+    }
+  });
 }
