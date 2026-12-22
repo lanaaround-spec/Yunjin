@@ -82,10 +82,13 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     );
   }
   if (rarityFilter) {
+  const rarityNum = parseInt(rarityFilter);
+  if (!isNaN(rarityNum)) {
     filtered = filtered.filter(
-      (item: any) => item.card.rarity.toLowerCase() === rarityFilter.toLowerCase()
+      (item: any) => Number(item.card.rarity) === rarityNum
     );
   }
+}
 
   if (filtered.length === 0) {
     return interaction.editReply({
