@@ -164,10 +164,28 @@ export async function handleSharedDropClaim(
       return claim?.state === "claimed" && claim.userId === interaction.user.id;
     });
 
-    if (alreadyClaimed) {
+        if (alreadyClaimed) {
       await interaction.editReply("You can claim only one card from each drop.");
       return;
     }
+
+    // ========== NEW: Starter must claim first ==========
+    const isCreator = interaction.user.id === selected.creatorId;
+
+    if (!isCreator) {
+      const creatorHasClaimed = buttons.some((button) => {
+        const claim = button.customId ? parseDropButton(button.customId) : null;
+        return claim?.state === "claimed" && claim.userId === selected.creatorId;
+      });
+
+      if (!creatorHasClaimed) {
+        await interaction.editReply(
+          `${EMOJIS.strawberry} The person who started this drop must claim a card first.`
+        );
+        return;
+      }
+    }
+    // ========== END NEW ==========
 
     const user = await getOrCreateUser(interaction.user.id);
     const isOtherPlayerDrop = interaction.user.id !== selected.creatorId;
