@@ -1,7 +1,7 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from "discord.js";
-import { supabase } from "../../utils/supabase";
-import { getOrCreateUser } from "../../utils/economy";
-import { EMOJIS } from "../../config";
+import { supabase } from "../../../utils/supabase";
+import { getOrCreateUser } from "../../../utils/economy";
+import { EMOJIS } from "../../../config";
 
 export const data = new SlashCommandBuilder()
   .setName("gift")
