@@ -6,9 +6,9 @@ import {
 } from "discord.js";
 import { getOrCreateUser, updateUser } from "../../utils/economy";
 import { getCooldownMultiplier, getRemainingCooldown } from "../../utils/cooldowns";
-import { supabase } from "../../utils/supabase";
-import { EMOJIS, COOLDOWNS } from "../../config";
-import type { Card } from "../../types";
+import { supabase } from "../../../utils/supabase";
+import { EMOJIS, COOLDOWNS } from "../../../config";
+import type { Card } from "../../../types";
 
 export const data = new SlashCommandBuilder()
   .setName("gather")
