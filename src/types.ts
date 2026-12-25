@@ -12,6 +12,8 @@ export interface Card {
 export interface User {
   id: string;
   berries: number;
+  last_gather?: string | null;
+  last_forage?: string | null;
   daily_streak: number;
   last_daily: string | null;
   last_weekly: string | null;
