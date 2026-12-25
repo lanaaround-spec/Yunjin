@@ -4,11 +4,11 @@ import {
   EmbedBuilder,
   MessageFlags,
 } from "discord.js";
-import { getOrCreateUser, updateUser } from "../../../utils/economy";
-import { getCooldownMultiplier, getRemainingCooldown } from "../../../utils/cooldowns";
-import { supabase } from "../../../utils/supabase";
-import { EMOJIS, COOLDOWNS } from "../../../config";
-import type { Card } from "../../../types";
+import { getOrCreateUser, updateUser } from "../../utils/economy";
+import { getCooldownMultiplier, getRemainingCooldown } from "../../utils/cooldowns";
+import { supabase } from "../../utils/supabase";
+import { EMOJIS, COOLDOWNS } from "../../config";
+import type { Card } from "../../types";
 
 export const data = new SlashCommandBuilder()
   .setName("gather")
@@ -18,7 +18,6 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   const userId = interaction.user.id;
   const user = await getOrCreateUser(userId);
 
-  // Check cooldown
   const multiplier = getCooldownMultiplier(interaction);
   const remaining = getRemainingCooldown(user.last_gather, COOLDOWNS.gather, multiplier);
 
@@ -29,7 +28,6 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     });
   }
 
-  // Get showcase cards
   const showcaseCodes = [user.showcase_1, user.showcase_2, user.showcase_3].filter(Boolean);
 
   if (showcaseCodes.length === 0) {
@@ -39,7 +37,6 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     });
   }
 
-  // Pick a random favorite
   const chosenCode = showcaseCodes[Math.floor(Math.random() * showcaseCodes.length)];
 
   const { data: card } = await supabase
