@@ -30,6 +30,8 @@ export const COOLDOWNS = {
   pick: 60 * 60 * 1000,       // 1 hour
   daily: 24 * 60 * 60 * 1000, // 24 hours
   weekly: 7 * 24 * 60 * 60 * 1000, // 7 days
+  gather: 30 * 60 * 1000,      // 30 minutes
+  forage: 2 * 60 * 60 * 1000,  // 2 hours
 };
 
 export const DROP_EXPIRY_MS = 30 * 1000;
