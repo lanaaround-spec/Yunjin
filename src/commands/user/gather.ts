@@ -4,8 +4,8 @@ import {
   EmbedBuilder,
   MessageFlags,
 } from "discord.js";
-import { getOrCreateUser, updateUser } from "../../utils/economy";
-import { getCooldownMultiplier, getRemainingCooldown } from "../../utils/cooldowns";
+import { getOrCreateUser, updateUser } from "../../../utils/economy";
+import { getCooldownMultiplier, getRemainingCooldown } from "../../../utils/cooldowns";
 import { supabase } from "../../../utils/supabase";
 import { EMOJIS, COOLDOWNS } from "../../../config";
 import type { Card } from "../../../types";
@@ -64,7 +64,6 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     last_gather: new Date().toISOString(),
   });
 
-  // Fun gardening messages
   const activities = [
     `planted strawberries with **${typedCard.idol}**`,
     `watered the berry bushes while **${typedCard.idol}** supervised`,
