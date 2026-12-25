@@ -4,9 +4,9 @@ import {
   EmbedBuilder,
   MessageFlags,
 } from "discord.js";
-import { getOrCreateUser, updateUser } from "../../../utils/economy";
-import { getCooldownMultiplier, getRemainingCooldown } from "../../../utils/cooldowns";
-import { EMOJIS, COOLDOWNS } from "../../../config";
+import { getOrCreateUser, updateUser } from "../../utils/economy";
+import { getCooldownMultiplier, getRemainingCooldown } from "../../utils/cooldowns";
+import { EMOJIS, COOLDOWNS } from "../../config";
 
 export const data = new SlashCommandBuilder()
   .setName("forage")
@@ -26,7 +26,6 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     });
   }
 
-  // Higher rewards
   const berriesEarned = Math.floor(Math.random() * (14000 - 8000 + 1)) + 8000;
   const newBalance = user.berries + berriesEarned;
 
