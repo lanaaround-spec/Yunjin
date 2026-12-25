@@ -26,8 +26,8 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     });
   }
 
-  // Higher rewards than gather
-  const berriesEarned = Math.floor(Math.random() * (14000 - 8000 + 1)) + 8000; // 8,000 – 14,000
+  // Higher rewards
+  const berriesEarned = Math.floor(Math.random() * (14000 - 8000 + 1)) + 8000;
   const newBalance = user.berries + berriesEarned;
 
   await updateUser(userId, {
