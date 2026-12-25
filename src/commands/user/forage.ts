@@ -4,9 +4,9 @@ import {
   EmbedBuilder,
   MessageFlags,
 } from "discord.js";
-import { getOrCreateUser, updateUser } from "../../utils/economy";
-import { getCooldownMultiplier, getRemainingCooldown } from "../../utils/cooldowns";
-import { EMOJIS, COOLDOWNS } from "../../config";
+import { getOrCreateUser, updateUser } from "../../../utils/economy";
+import { getCooldownMultiplier, getRemainingCooldown } from "../../../utils/cooldowns";
+import { EMOJIS, COOLDOWNS } from "../../../config";
 
 export const data = new SlashCommandBuilder()
   .setName("forage")
