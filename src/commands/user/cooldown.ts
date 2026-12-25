@@ -4,6 +4,7 @@ import {
   EmbedBuilder,
 } from "discord.js";
 import { getOrCreateUser } from "../../utils/economy";
+import { getCooldownMultiplier, getRemainingCooldown } from "../../utils/cooldowns";
 import { EMOJIS, COOLDOWNS } from "../../config";
 
 export const data = new SlashCommandBuilder()
@@ -12,21 +13,25 @@ export const data = new SlashCommandBuilder()
 
 export async function execute(interaction: ChatInputCommandInteraction) {
   const user = await getOrCreateUser(interaction.user.id);
-  const now = Date.now();
+  const multiplier = getCooldownMultiplier(interaction);
 
   const cooldowns = [
     { name: "Drop", emoji: EMOJIS.strawberryA1, last: user.last_drop, duration: COOLDOWNS.drop },
+    { name: "Gather", emoji: "🌿", last: user.last_gather, duration: COOLDOWNS.gather },
+    { name: "Forage", emoji: "🪵", last: user.last_forage, duration: COOLDOWNS.forage },
     { name: "Harvest", emoji: EMOJIS.rarity, last: user.last_random_card, duration: COOLDOWNS.randomCard },
     { name: "Pick", emoji: EMOJIS.strawberryA2, last: user.last_pick, duration: COOLDOWNS.pick },
     { name: "Daily", emoji: EMOJIS.strawberryA3, last: user.last_daily, duration: COOLDOWNS.daily },
     { name: "Weekly", emoji: EMOJIS.strawberryA4, last: user.last_weekly, duration: COOLDOWNS.weekly },
+    { name: "Monthly", emoji: EMOJIS.strawberryA5, last: user.last_monthly, duration: COOLDOWNS.monthly },
   ];
 
   const lines = cooldowns.map((cd) => {
-    if (!cd.last) return `${cd.emoji} **${cd.name}** — Ready!`;
+    const remaining = getRemainingCooldown(cd.last, cd.duration, multiplier);
 
-    const remaining = new Date(cd.last).getTime() + cd.duration - now;
-    if (remaining <= 0) return `${cd.emoji} **${cd.name}** — Ready!`;
+    if (remaining <= 0) {
+      return `${cd.emoji} **${cd.name}** — Ready!`;
+    }
 
     return `${cd.emoji} **${cd.name}** — ${formatTime(remaining)}`;
   });
@@ -38,7 +43,9 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       iconURL: interaction.user.displayAvatarURL(),
     })
     .setDescription(lines.join("\n"))
-    .setFooter({ text: "Yunjin Card Bot" })
+    .setFooter({
+      text: multiplier < 1 ? "Boost role active (50% reduced cooldowns)" : "Yunjin Card Bot",
+    })
     .setTimestamp();
 
   await interaction.reply({ embeds: [embed] });
