@@ -72,10 +72,16 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   });
 
   if (idolFilter) {
-    filtered = filtered.filter((item: any) =>
-      item.card.idol.toLowerCase().includes(idolFilter.toLowerCase())
-    );
-  }
+  const idolNames = idolFilter
+    .split(",")
+    .map((name) => name.trim().toLowerCase())
+    .filter(Boolean);
+
+  filtered = filtered.filter((item: any) => {
+    const idol = item.card.idol.toLowerCase();
+    return idolNames.some((name) => idol.includes(name));
+  });
+}
   if (groupFilter) {
     filtered = filtered.filter((item: any) =>
       item.card.group.toLowerCase().includes(groupFilter.toLowerCase())
