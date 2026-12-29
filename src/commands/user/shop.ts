@@ -70,7 +70,7 @@ const PACKS = [
   {
     id: "yunjin",
     name: "Yunjin Pack",
-    price: 25000,
+    price: 30000, // updated to 30k
     cards: 5,
     type: "rarity5" as const,
     description: "5 random Rarity 5 cards",
@@ -141,7 +141,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       });
     }
 
-    // Choice packs → ask for idol + optional group
+    // Choice packs → idol and/or group
     if (pack.type === "choice") {
       const modal = new ModalBuilder()
         .setCustomId(`shopmodal_${pack.id}`)
@@ -149,16 +149,16 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
       const idolInput = new TextInputBuilder()
         .setCustomId("idol")
-        .setLabel("Idol name")
+        .setLabel("Idol name (optional)")
         .setStyle(TextInputStyle.Short)
-        .setPlaceholder("e.g. Chaewon")
-        .setRequired(true);
+        .setPlaceholder("e.g. Chaewon (leave empty for whole group)")
+        .setRequired(false);
 
       const groupInput = new TextInputBuilder()
         .setCustomId("group")
         .setLabel("Group name (optional)")
         .setStyle(TextInputStyle.Short)
-        .setPlaceholder("e.g. LE SSERAFIM (leave empty if not needed)")
+        .setPlaceholder("e.g. LE SSERAFIM")
         .setRequired(false);
 
       modal.addComponents(
@@ -176,33 +176,37 @@ export async function execute(interaction: ChatInputCommandInteraction) {
             mi.user.id === interaction.user.id,
         });
 
-        const idol = modalSubmit.fields.getTextInputValue("idol").trim();
+        const idol = modalSubmit.fields.getTextInputValue("idol")?.trim() || "";
         const group = modalSubmit.fields.getTextInputValue("group")?.trim() || "";
 
         await modalSubmit.deferUpdate();
 
-        let query = supabase
-          .from("cards")
-          .select("*")
-          .ilike("idol", `%${idol}%`)
-          .eq("droppable", true);
-
-        if (group) {
-          query = query.ilike("group", `%${group}%`);
-        }
-
-        const { data: matched } = await query;
-
-        if (!matched || matched.length === 0) {
+        if (!idol && !group) {
           return interaction.followUp({
-            content: `${EMOJIS.strawberry} No cards found matching **${idol}**${
-              group ? ` in **${group}**` : ""
-            }.`,
+            content: `${EMOJIS.strawberry} Please enter an **idol**, a **group**, or both.`,
             ephemeral: true,
           });
         }
 
-        const filterName = group ? `${idol} (${group})` : idol;
+        let query = supabase
+          .from("cards")
+          .select("*")
+          .eq("droppable", true);
+
+        if (idol) query = query.ilike("idol", `%${idol}%`);
+        if (group) query = query.ilike("group", `%${group}%`);
+
+        const { data: matched } = await query;
+
+        if (!matched || matched.length === 0) {
+          const label = [idol, group].filter(Boolean).join(" / ");
+          return interaction.followUp({
+            content: `${EMOJIS.strawberry} No cards found matching **${label}**.`,
+            ephemeral: true,
+          });
+        }
+
+        const filterName = [idol, group].filter(Boolean).join(" • ");
         await processPack(interaction, pack, matched, currentUser, filterName);
         collector.stop();
       } catch {
@@ -247,7 +251,6 @@ async function processPack(
   user: any,
   filterName?: string
 ) {
-  // Deduct berries
   await updateUser(interaction.user.id, {
     berries: user.berries - pack.price,
   });
@@ -255,17 +258,14 @@ async function processPack(
   let chosen: Card[];
 
   if (pack.type === "rarity5") {
-    // Pure random for dedicated rarity 5 packs
     chosen = [];
     for (let i = 0; i < pack.cards; i++) {
       chosen.push(pool[Math.floor(Math.random() * pool.length)]);
     }
   } else {
-    // Weighted rates + allow duplicates
     chosen = pickWeightedCards(pool, pack.cards, false);
   }
 
-  // Add to inventory
   for (const card of chosen) {
     const { data: existing } = await supabase
       .from("inventory")
@@ -288,7 +288,6 @@ async function processPack(
     }
   }
 
-  // Create image (show up to 5 cards)
   const cardsForImage = chosen.slice(0, 5);
   const buffer = await mergeCards(cardsForImage);
   const attachment = new AttachmentBuilder(buffer, { name: "pack.png" });
