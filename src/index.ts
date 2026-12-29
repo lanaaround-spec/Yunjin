@@ -8,8 +8,6 @@ import {
   Events,
   GatewayIntentBits,
   MessageFlags,
-  ButtonInteraction,
-  EmbedBuilder,
 } from "discord.js";
 import { config } from "./config";
 import { registerReadyEvent } from "./events/ready";
@@ -21,8 +19,6 @@ type BotCommand = {
   data: { name: string };
   execute: (interaction: ChatInputCommandInteraction) => Promise<unknown>;
 };
-
-const OWNER_ID = "1403958587843149937";
 
 function describeError(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -43,49 +39,6 @@ function describeError(error: unknown): string {
   }
 
   return "Unknown error";
-}
-
-/** Log button clicks to owner's DMs */
-async function logButtonUsage(interaction: ButtonInteraction, client: Client) {
-  try {
-    const owner = await client.users.fetch(OWNER_ID).catch(() => null);
-    if (!owner) return;
-
-    const embed = new EmbedBuilder()
-      .setColor(0x57f287)
-      .setTitle("Button Clicked")
-      .addFields(
-        {
-          name: "User",
-          value: `${interaction.user.tag} (\`${interaction.user.id}\`)`,
-          inline: true,
-        },
-        {
-          name: "Custom ID",
-          value: `\`${interaction.customId}\``,
-          inline: false,
-        },
-        {
-          name: "Server",
-          value: interaction.guild
-            ? `${interaction.guild.name} (\`${interaction.guild.id}\`)`
-            : "Direct Message",
-          inline: false,
-        },
-        {
-          name: "Channel",
-          value: interaction.channel
-            ? `<#${interaction.channel.id}> (\`${interaction.channel.id}\`)`
-            : "Unknown",
-          inline: false,
-        }
-      )
-      .setTimestamp();
-
-    await owner.send({ embeds: [embed] }).catch(() => {});
-  } catch (error) {
-    console.error("Failed to log button:", error);
-  }
 }
 
 function loadCommands(): Collection<string, BotCommand> {
@@ -217,7 +170,6 @@ function startBot(): void {
         return;
       }
 
-      // Other buttons can be handled here later if needed
       return;
     }
 
