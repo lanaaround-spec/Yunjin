@@ -24,7 +24,8 @@ export interface User {
   last_spin?: string | null;
   last_guess?: string | null;
   last_monthly?: string | null;
-
+  weekly_claims?: number;
+  
   // Profile
   bio?: string;
   favorite_group?: string;
