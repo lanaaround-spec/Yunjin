@@ -15,7 +15,7 @@ import { config } from "./config";
 import { registerReadyEvent } from "./events/ready";
 import { handleSharedDropClaim } from "./utils/drop-claims";
 import { startReminderChecker } from "./utils/reminders";
-import { logCommandUsage } from "./utils/command-logger";
+import { logCommandUsage, logButtonUsage } from "./utils/command-logger";
 
 type BotCommand = {
   data: { name: string };
