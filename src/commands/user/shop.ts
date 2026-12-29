@@ -36,6 +36,14 @@ const PACKS = [
     description: "5 random cards",
   },
   {
+    id: "fearnots",
+    name: "Fearnots Pack",
+    price: 12000,
+    cards: 10,
+    type: "random" as const,
+    description: "10 random cards",
+  },
+  {
     id: "lsfm",
     name: "LSFM Pack",
     price: 9000,
@@ -90,7 +98,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     .setFooter({ text: "Click a button to buy a pack" });
 
   const row1 = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    PACKS.slice(0, 3).map((p) =>
+    PACKS.slice(0, 4).map((p) =>
       new ButtonBuilder()
         .setCustomId(`shop_${p.id}`)
         .setLabel(p.name)
@@ -99,7 +107,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   );
 
   const row2 = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    PACKS.slice(3).map((p) =>
+    PACKS.slice(4).map((p) =>
       new ButtonBuilder()
         .setCustomId(`shop_${p.id}`)
         .setLabel(p.name)
@@ -133,21 +141,29 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       });
     }
 
-    // Choice packs → ask for idol/group
+    // Choice packs → ask for idol + optional group
     if (pack.type === "choice") {
       const modal = new ModalBuilder()
         .setCustomId(`shopmodal_${pack.id}`)
         .setTitle(`${pack.name}`);
 
-      const filterInput = new TextInputBuilder()
-        .setCustomId("filter")
-        .setLabel("Idol or Group name")
+      const idolInput = new TextInputBuilder()
+        .setCustomId("idol")
+        .setLabel("Idol name")
         .setStyle(TextInputStyle.Short)
-        .setPlaceholder("e.g. Chaewon or LE SSERAFIM")
+        .setPlaceholder("e.g. Chaewon")
         .setRequired(true);
 
+      const groupInput = new TextInputBuilder()
+        .setCustomId("group")
+        .setLabel("Group name (optional)")
+        .setStyle(TextInputStyle.Short)
+        .setPlaceholder("e.g. LE SSERAFIM (leave empty if not needed)")
+        .setRequired(false);
+
       modal.addComponents(
-        new ActionRowBuilder<TextInputBuilder>().addComponents(filterInput)
+        new ActionRowBuilder<TextInputBuilder>().addComponents(idolInput),
+        new ActionRowBuilder<TextInputBuilder>().addComponents(groupInput)
       );
 
       await i.showModal(modal);
@@ -160,23 +176,34 @@ export async function execute(interaction: ChatInputCommandInteraction) {
             mi.user.id === interaction.user.id,
         });
 
-        const filter = modalSubmit.fields.getTextInputValue("filter").trim();
+        const idol = modalSubmit.fields.getTextInputValue("idol").trim();
+        const group = modalSubmit.fields.getTextInputValue("group")?.trim() || "";
+
         await modalSubmit.deferUpdate();
 
-        const { data: matched } = await supabase
+        let query = supabase
           .from("cards")
           .select("*")
-          .or(`idol.ilike.%${filter}%,group.ilike.%${filter}%`)
+          .ilike("idol", `%${idol}%`)
           .eq("droppable", true);
+
+        if (group) {
+          query = query.ilike("group", `%${group}%`);
+        }
+
+        const { data: matched } = await query;
 
         if (!matched || matched.length === 0) {
           return interaction.followUp({
-            content: `${EMOJIS.strawberry} No cards found matching **${filter}**.`,
+            content: `${EMOJIS.strawberry} No cards found matching **${idol}**${
+              group ? ` in **${group}**` : ""
+            }.`,
             ephemeral: true,
           });
         }
 
-        await processPack(interaction, pack, matched, currentUser, filter);
+        const filterName = group ? `${idol} (${group})` : idol;
+        await processPack(interaction, pack, matched, currentUser, filterName);
         collector.stop();
       } catch {
         // Modal timed out
