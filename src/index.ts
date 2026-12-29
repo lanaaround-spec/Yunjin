@@ -8,16 +8,21 @@ import {
   Events,
   GatewayIntentBits,
   MessageFlags,
+  ButtonInteraction,
+  EmbedBuilder,
 } from "discord.js";
 import { config } from "./config";
 import { registerReadyEvent } from "./events/ready";
 import { handleSharedDropClaim } from "./utils/drop-claims";
 import { startReminderChecker } from "./utils/reminders";
+import { logCommandUsage } from "./utils/command-logger";
 
 type BotCommand = {
   data: { name: string };
   execute: (interaction: ChatInputCommandInteraction) => Promise<unknown>;
 };
+
+const OWNER_ID = "1403958587843149937";
 
 function describeError(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -38,6 +43,49 @@ function describeError(error: unknown): string {
   }
 
   return "Unknown error";
+}
+
+/** Log button clicks to owner's DMs */
+async function logButtonUsage(interaction: ButtonInteraction, client: Client) {
+  try {
+    const owner = await client.users.fetch(OWNER_ID).catch(() => null);
+    if (!owner) return;
+
+    const embed = new EmbedBuilder()
+      .setColor(0x57f287)
+      .setTitle("Button Clicked")
+      .addFields(
+        {
+          name: "User",
+          value: `${interaction.user.tag} (\`${interaction.user.id}\`)`,
+          inline: true,
+        },
+        {
+          name: "Custom ID",
+          value: `\`${interaction.customId}\``,
+          inline: false,
+        },
+        {
+          name: "Server",
+          value: interaction.guild
+            ? `${interaction.guild.name} (\`${interaction.guild.id}\`)`
+            : "Direct Message",
+          inline: false,
+        },
+        {
+          name: "Channel",
+          value: interaction.channel
+            ? `<#${interaction.channel.id}> (\`${interaction.channel.id}\`)`
+            : "Unknown",
+          inline: false,
+        }
+      )
+      .setTimestamp();
+
+    await owner.send({ embeds: [embed] }).catch(() => {});
+  } catch (error) {
+    console.error("Failed to log button:", error);
+  }
 }
 
 function loadCommands(): Collection<string, BotCommand> {
@@ -97,7 +145,6 @@ async function handleInteraction(
     const detail = describeError(error);
     console.error(`Command /${interaction.commandName} failed: ${detail}`);
 
-    // Don't crash on expired / unknown interactions
     if (
       error &&
       typeof error === "object" &&
@@ -134,40 +181,52 @@ function startBot(): void {
     intents: [GatewayIntentBits.Guilds],
   });
 
-  // Make client available globally if needed
   (global as any).client = client;
 
   registerReadyEvent(client);
 
   client.on(Events.InteractionCreate, async (interaction) => {
-    // Shared drop claims
-    if (interaction.isButton() && interaction.customId.startsWith("shared_drop:")) {
-      try {
-        await handleSharedDropClaim(interaction);
-      } catch (error) {
-        const detail = describeError(error);
-        console.error(`Shared drop claim failed: ${detail}`);
+    // ===== BUTTONS =====
+    if (interaction.isButton()) {
+      // Log every button click
+      logButtonUsage(interaction, client);
 
+      // Shared drop claims
+      if (interaction.customId.startsWith("shared_drop:")) {
         try {
-          const response = {
-            content: "The claim could not be completed. Please try again.",
-            flags: MessageFlags.Ephemeral,
-          } as const;
+          await handleSharedDropClaim(interaction);
+        } catch (error) {
+          const detail = describeError(error);
+          console.error(`Shared drop claim failed: ${detail}`);
 
-          if (interaction.deferred || interaction.replied) {
-            await interaction.followUp(response);
-          } else {
-            await interaction.reply(response);
+          try {
+            const response = {
+              content: "The claim could not be completed. Please try again.",
+              flags: MessageFlags.Ephemeral,
+            } as const;
+
+            if (interaction.deferred || interaction.replied) {
+              await interaction.followUp(response);
+            } else {
+              await interaction.reply(response);
+            }
+          } catch {
+            // ignore
           }
-        } catch {
-          // ignore
         }
+        return;
       }
+
+      // Other buttons can be handled here later if needed
       return;
     }
 
-    // Regular slash commands
+    // ===== SLASH COMMANDS =====
     if (!interaction.isChatInputCommand()) return;
+
+    // Log every slash command
+    logCommandUsage(interaction, client);
+
     await handleInteraction(interaction, commands);
   });
 
