@@ -6,7 +6,8 @@
     "build": "tsc",
     "start": "tsx src/deploy-commands.ts && node dist/index.js",
     "dev": "tsx watch src/index.ts",
-    "deploy": "tsx src/deploy-commands.ts"
+    "deploy": "tsx src/deploy-commands.ts",
+    "@aws-sdk/client-s3": "^3.758.0"
   },
   "dependencies": {
     "@napi-rs/canvas": "^0.1.65",
