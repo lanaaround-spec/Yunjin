@@ -14,7 +14,9 @@ export const data = new SlashCommandBuilder()
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
 
 export async function execute(interaction: ChatInputCommandInteraction) {
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  await interaction.reply({
+    content: `${EMOJIS.strawberry} Starting image migration to R2... This may take a few minutes. I'll DM you the results.`,
+  });
 
   try {
     const { data: cards, error } = await supabase
@@ -23,7 +25,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       .not("image_url", "is", null);
 
     if (error || !cards) {
-      return interaction.editReply({
+      return interaction.followUp({
         content: `${EMOJIS.strawberry} Failed to fetch cards: ${error?.message}`,
       });
     }
@@ -35,12 +37,14 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     for (const card of cards) {
       try {
         // Skip if already on R2
-        if (card.image_url.includes("r2.dev") || card.image_url.includes("r2.cloudflarestorage.com")) {
+        if (
+          card.image_url.includes("r2.dev") ||
+          card.image_url.includes("r2.cloudflarestorage.com")
+        ) {
           success++;
           continue;
         }
 
-        // Download the image
         const response = await fetch(card.image_url);
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
@@ -48,14 +52,10 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
         const arrayBuffer = await response.arrayBuffer();
         const buffer = Buffer.from(arrayBuffer);
-
-        // Create a clean filename
         const fileName = `${card.card_code}.png`;
 
-        // Upload to R2
         const newUrl = await uploadToR2(buffer, fileName, "image/png");
 
-        // Update database
         const { error: updateError } = await supabase
           .from("cards")
           .update({ image_url: newUrl })
@@ -74,19 +74,29 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       }
     }
 
-    let reply =
-      `${EMOJIS.strawberry} Migration finished!\n\n` +
+    let result =
+      `${EMOJIS.strawberry} **Migration finished!**\n\n` +
       `✅ Success: **${success}**\n` +
       `❌ Failed: **${failed}**`;
 
     if (errors.length > 0) {
-      reply += `\n\n**First errors:**\n\`\`\`\n${errors.slice(0, 5).join("\n")}\n\`\`\``;
+      result += `\n\n**First errors:**\n\`\`\`\n${errors.slice(0, 8).join("\n")}\n\`\`\``;
     }
 
-    await interaction.editReply({ content: reply });
+    // DM the results so they don't disappear
+    try {
+      await interaction.user.send(result);
+    } catch {
+      // DMs closed – send in channel instead
+      await interaction.followUp(result);
+    }
+
+    await interaction.followUp({
+      content: `${EMOJIS.strawberry} Migration complete! Check your DMs for the full results.`,
+    });
   } catch (error) {
     console.error("Migration failed:", error);
-    await interaction.editReply({
+    await interaction.followUp({
       content: `${EMOJIS.strawberry} Migration crashed. Check the logs.`,
     });
   }
