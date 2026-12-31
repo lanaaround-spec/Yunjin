@@ -1,12 +1,14 @@
 import {
   SlashCommandBuilder,
   ChatInputCommandInteraction,
-  MessageFlags,
   PermissionFlagsBits,
 } from "discord.js";
 import { supabase } from "../../utils/supabase";
 import { uploadToR2 } from "../../utils/r2";
 import { EMOJIS } from "../../config";
+
+const SUPABASE_URL = "https://zaybgpaegvlwokobqlfr.supabase.co";
+const STORAGE_BASE = `${SUPABASE_URL}/storage/v1/object/public/cards`;
 
 export const data = new SlashCommandBuilder()
   .setName("migrate-to-r2")
@@ -15,7 +17,7 @@ export const data = new SlashCommandBuilder()
 
 export async function execute(interaction: ChatInputCommandInteraction) {
   await interaction.reply({
-    content: `${EMOJIS.strawberry} Starting image migration to R2... This may take a few minutes. I'll DM you the results.`,
+    content: `${EMOJIS.strawberry} Working On It Lana.`,
   });
 
   try {
@@ -45,7 +47,13 @@ export async function execute(interaction: ChatInputCommandInteraction) {
           continue;
         }
 
-        const response = await fetch(card.image_url);
+        // Fix relative paths
+        let imageUrl = card.image_url;
+        if (imageUrl.startsWith("/")) {
+          imageUrl = `${STORAGE_BASE}${imageUrl}`;
+        }
+
+        const response = await fetch(imageUrl);
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
         }
@@ -83,11 +91,9 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       result += `\n\n**First errors:**\n\`\`\`\n${errors.slice(0, 8).join("\n")}\n\`\`\``;
     }
 
-    // DM the results so they don't disappear
     try {
       await interaction.user.send(result);
     } catch {
-      // DMs closed – send in channel instead
       await interaction.followUp(result);
     }
 
