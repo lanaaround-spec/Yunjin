@@ -124,13 +124,13 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     }
 
     const idols = entries
-      .filter((e) => e.type === "idol")
-      .map((e) => e.name)
+      .filter((e: any) => e.type === "idol")
+      .map((e: any) => e.name)
       .filter(Boolean);
 
     const groups = entries
-      .filter((e) => e.type === "group")
-      .map((e) => e.name)
+      .filter((e: any) => e.type === "idol")
+      .map((e: any) => e.name)
       .filter(Boolean);
 
     const embed = new EmbedBuilder()
