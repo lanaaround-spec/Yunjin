@@ -175,7 +175,8 @@ function startBot(): void {
 
     // ===== SLASH COMMANDS =====
     if (!interaction.isChatInputCommand()) return;
-
+    console.log("[INTERACTION RECEIVED]", interaction.commandName);
+    
     // Log every slash command
     logCommandUsage(interaction, client);
 
