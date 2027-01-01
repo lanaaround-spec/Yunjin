@@ -52,7 +52,24 @@ function parseColumns(columns: string): {
   fields: string[];
   joined: boolean;
 } {
-  const parts = columns.split(",").map((part) => part.trim());
+  const parts: string[] = [];
+  let current = "";
+  let depth = 0;
+
+  for (const char of columns) {
+    if (char === "(") depth++;
+    if (char === ")") depth--;
+
+    if (char === "," && depth === 0) {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+
+  if (current.trim()) parts.push(current.trim());
+
   const fields: string[] = [];
   let joined = false;
 
@@ -61,9 +78,9 @@ function parseColumns(columns: string): {
 
     if (relation) {
       joined = true;
-      for (const field of relation[1].split(",").map((x) => x.trim())) {
-        fields.push(`cards.${field}`);
-      }
+      fields.push(
+        ...relation[1].split(",").map((field) => `cards.${field.trim()}`)
+      );
     } else if (part && part !== "*") {
       fields.push(part);
     }
@@ -126,14 +143,16 @@ class QueryBuilder {
   }
 
   ilike(column: string, value: string): this {
-    this.filters.push(`LOWER(${identifier(column)}) = LOWER(?)`);
+    this.filters.push(`LOWER(${identifier(column)}) LIKE LOWER(?)`);
     this.params.push(value);
     return this;
   }
 
   or(expression: string): this {
     const conditions = expression.split(",").map((part) => {
-      const match = part.trim().match(/^([a-zA-Z_][a-zA-Z0-9_]*)\.eq\.(true|false)$/);
+      const match = part.trim().match(
+        /^([a-zA-Z_][a-zA-Z0-9_]*)\.eq\.(true|false)$/
+      );
 
       if (!match) throw new Error("Unsupported OR filter.");
 
@@ -198,8 +217,9 @@ class QueryBuilder {
 
         if (parsed.joined) {
           const inventoryFields = parsed.fields
-  .filter((field) => !field.startsWith("cards."))
-  .map((field) => `i.${identifier(field.split(".").pop()!)}`);
+            .filter((field) => !field.startsWith("cards."))
+            .map((field) => `i.${identifier(field.split(".").pop()!)}`);
+
           const cardFields = parsed.fields
             .filter((field) => field.startsWith("cards."))
             .map((field) => {
@@ -216,11 +236,17 @@ class QueryBuilder {
             `SELECT ${selected.join(", ")} FROM "inventory" i ` +
             `LEFT JOIN "cards" c ON i."card_code" = c."card_code"`;
 
-          const where = this.where().replaceAll('"', 'i."');
+          const where = this.where().replace(
+            /"([^"]+)"/g,
+            'i."$1"'
+          );
+
           sql += where;
 
           if (this.sort) sql += this.sort;
-          if (this.maxRows !== undefined) sql += ` LIMIT ${this.maxRows}`;
+          if (this.maxRows !== undefined) {
+            sql += ` LIMIT ${this.maxRows}`;
+          }
 
           const result = await query(sql, params);
 
@@ -239,17 +265,33 @@ class QueryBuilder {
           };
         }
 
-        sql = `SELECT ${this.columns === "*" ? "*" : parsed.fields.map(identifier).join(", ")} FROM ${this.table}`;
+        sql =
+          `SELECT ${
+            this.columns === "*"
+              ? "*"
+              : parsed.fields.map(identifier).join(", ")
+          } FROM ${this.table}`;
+
         sql += this.where();
         sql += this.sort;
-        if (this.maxRows !== undefined) sql += ` LIMIT ${this.maxRows}`;
+
+        if (this.maxRows !== undefined) {
+          sql += ` LIMIT ${this.maxRows}`;
+        }
 
         const result = await query(sql, params);
-        return { data: result.results || [], error: null };
+
+        return {
+          data: result.results || [],
+          error: null,
+        };
       }
 
       if (this.operation === "insert") {
-        const rows = Array.isArray(this.payload) ? this.payload : [this.payload];
+        const rows = Array.isArray(this.payload)
+          ? this.payload
+          : [this.payload];
+
         if (!rows.length) return { data: [], error: null };
 
         const keys = Object.keys(rows[0]);
@@ -264,6 +306,7 @@ class QueryBuilder {
             `INSERT INTO ${this.table} (${columns}) VALUES (${placeholders})${returning}`,
             keys.map((key) => valueForDatabase(row[key]))
           );
+
           allRows.push(...(result.results || []));
         }
 
@@ -275,12 +318,19 @@ class QueryBuilder {
 
       if (this.operation === "update") {
         const keys = Object.keys(this.payload || {});
+
         if (!keys.length) return { data: [], error: null };
 
-        const assignments = keys.map((key) => `${identifier(key)} = ?`).join(", ");
+        const assignments = keys
+          .map((key) => `${identifier(key)} = ?`)
+          .join(", ");
+
         const returning = this.returning ? " RETURNING *" : "";
 
-        sql = `UPDATE ${this.table} SET ${assignments}${this.where()}${returning}`;
+        sql =
+          `UPDATE ${this.table} SET ${assignments}` +
+          `${this.where()}${returning}`;
+
         const result = await query(sql, [
           ...keys.map((key) => valueForDatabase(this.payload[key])),
           ...params,
@@ -293,6 +343,7 @@ class QueryBuilder {
       }
 
       sql = `DELETE FROM ${this.table}${this.where()} RETURNING *`;
+
       const result = await query(sql, params);
       const deleted = result.results || [];
 
@@ -304,7 +355,9 @@ class QueryBuilder {
     } catch (error: any) {
       return {
         data: null,
-        error: { message: error.message || "Database error" },
+        error: {
+          message: error.message || "Database error",
+        },
         count: null,
       };
     }
@@ -312,6 +365,7 @@ class QueryBuilder {
 
   async single(): Promise<Result> {
     const result = await this.execute();
+
     if (result.error) return result;
 
     if (!result.data || result.data.length !== 1) {
@@ -321,15 +375,22 @@ class QueryBuilder {
       };
     }
 
-    return { ...result, data: result.data[0] };
+    return {
+      ...result,
+      data: result.data[0],
+    };
   }
 
   async maybeSingle(): Promise<Result> {
     const result = await this.execute();
+
     if (result.error) return result;
 
     if (!result.data || result.data.length === 0) {
-      return { ...result, data: null };
+      return {
+        ...result,
+        data: null,
+      };
     }
 
     if (result.data.length > 1) {
@@ -339,7 +400,10 @@ class QueryBuilder {
       };
     }
 
-    return { ...result, data: result.data[0] };
+    return {
+      ...result,
+      data: result.data[0],
+    };
   }
 
   then(resolve: any, reject: any): Promise<any> {
