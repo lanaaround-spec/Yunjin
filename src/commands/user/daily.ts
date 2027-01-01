@@ -1,3 +1,4 @@
+
 import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from "discord.js";
 import { getOrCreateUser, updateUser } from "../../utils/economy";
 import { supabase } from "../../utils/supabase";
@@ -11,20 +12,19 @@ export const data = new SlashCommandBuilder()
   .setDescription("Claim your daily reward (1 card + berries)");
 
 export async function execute(interaction: ChatInputCommandInteraction) {
+  await interaction.deferReply();
+
   const user = await getOrCreateUser(interaction.user.id);
 
   // Cooldown check
   if (user.last_daily) {
     const remaining = new Date(user.last_daily).getTime() + COOLDOWNS.daily - Date.now();
     if (remaining > 0) {
-      return interaction.reply({
+      return interaction.editReply({
         content: `${EMOJIS.strawberry} You can claim daily again in **${formatTime(remaining)}**!`,
-        ephemeral: true,
       });
     }
   }
-
-  await interaction.deferReply();
 
   // Calculate streak
   let newStreak = 1;
@@ -32,25 +32,26 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     const lastDaily = new Date(user.last_daily).getTime();
     const hoursSince = (Date.now() - lastDaily) / (1000 * 60 * 60);
 
-    // If claimed within the last 48 hours, continue streak
     if (hoursSince < 48) {
       newStreak = user.daily_streak + 1;
     }
   }
 
-  // Berries: starts at 500, +50 per streak day (capped optionally)
   const berriesReward = 500 + (newStreak - 1) * 50;
 
   // Get 1 random droppable card
-  const { data: cards } = await supabase
+  const { data: cards, error: cardsError } = await supabase
     .from("cards")
     .select("*")
     .eq("droppable", true);
+
+  if (cardsError) throw cardsError;
 
   const chosenCard =
     cards && cards.length > 0
       ? (cards[Math.floor(Math.random() * cards.length)] as Card)
       : null;
+
   let cardMsg = "No cards available yet.";
   let copyTotals: Map<string, number> | undefined;
 
@@ -77,7 +78,9 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       `Card: ${cardMsg}\n\n` +
       `Current streak: **${newStreak}** day${newStreak > 1 ? "s" : ""}`
     )
-    .setFooter({ text: `New balance: ${(user.berries + berriesReward).toLocaleString()} berries` });
+    .setFooter({
+      text: `New balance: ${(user.berries + berriesReward).toLocaleString()} berries`,
+    });
 
   if (chosenCard) embed.setImage(chosenCard.image_url);
 
