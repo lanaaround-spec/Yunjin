@@ -71,7 +71,9 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     .select("card_code")
     .eq("user_id", target.id);
 
-  const ownedCodes = new Set((inv || []).map((i) => i.card_code));
+  const ownedCodes = new Set<string>(
+  (inv || []).map((i: { card_code: string }) => i.card_code)
+);
 
   const total = allCards.length;
   const ownedCount = allCards.filter((c) => ownedCodes.has(c.card_code)).length;
