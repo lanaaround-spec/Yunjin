@@ -9,7 +9,11 @@ import type { Card } from "../../types";
 import { getOrCreateUser, updateUser } from "../../utils/economy";
 import { formatRarity } from "../../utils/rarity";
 import { supabase } from "../../utils/supabase";
-import { addCardsToInventory, formatCopyTotals } from "../../utils/card-inventory";
+import {
+  addCardsToInventory,
+  formatCopyTotals,
+} from "../../utils/card-inventory";
+import { resolveCardImageUrl } from "../../utils/card-images";
 
 const usersClaiming = new Set<string>();
 
@@ -19,6 +23,7 @@ export const data = new SlashCommandBuilder()
 
 export async function execute(interaction: ChatInputCommandInteraction) {
   const userId = interaction.user.id;
+
   if (usersClaiming.has(userId)) {
     return interaction.reply({
       content: `${EMOJIS.strawberry} A card claim is already being processed for you.`,
@@ -30,11 +35,12 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
   try {
     const user = await getOrCreateUser(userId);
+
     if (!Object.prototype.hasOwnProperty.call(user, "last_random_card")) {
       return interaction.reply({
         content:
           `${EMOJIS.strawberry} The random-card cooldown is not set up yet. ` +
-          "A staff member needs to apply the Supabase migration.",
+          "A staff member needs to check the user database.",
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -42,6 +48,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     if (user.last_random_card) {
       const lastClaimMs = new Date(user.last_random_card).getTime();
       const remaining = lastClaimMs + COOLDOWNS.randomCard - Date.now();
+
       if (Number.isFinite(lastClaimMs) && remaining > 0) {
         return interaction.reply({
           content:
@@ -59,7 +66,13 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       .select("*")
       .eq("droppable", true);
 
-    if (cardsError) throw cardsError;
+    if (cardsError) {
+      console.error("[HARVEST] Card database error:", cardsError);
+      throw cardsError;
+    }
+
+    console.log(`[HARVEST] Loaded ${cards?.length ?? 0} droppable cards`);
+
     if (!cards || cards.length === 0) {
       return interaction.editReply({
         content: `${EMOJIS.strawberry} No cards are available right now. Please try again later.`,
@@ -67,15 +80,21 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     }
 
     const card = cards[Math.floor(Math.random() * cards.length)] as Card;
+
     const copyTotals = await addCardsToInventory(userId, [card]);
 
     let cooldownSaved = true;
+
     try {
-      await updateUser(userId, { last_random_card: new Date().toISOString() });
+      await updateUser(userId, {
+        last_random_card: new Date().toISOString(),
+      });
     } catch (error) {
       cooldownSaved = false;
-      console.error("Could not save random-card cooldown:", errorText(error));
+      console.error("[HARVEST] Could not save cooldown:", errorText(error));
     }
+
+    const imageUrl = resolveCardImageUrl(card.image_url);
 
     const embed = new EmbedBuilder()
       .setColor(0xff6b81)
@@ -85,7 +104,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
           `Group: **${card.group}**\n` +
           `Rarity: ${formatRarity(card.rarity)}`,
       )
-      .setImage(card.image_url);
+      .setImage(imageUrl);
 
     await interaction.editReply({
       content: cooldownSaved
@@ -101,12 +120,13 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       })
       .catch((error) => {
         console.error(
-          "Could not send the private card-copy total:",
+          "[HARVEST] Could not send copy total:",
           errorText(error),
         );
       });
   } catch (error) {
-    console.error("Random-card claim failed:", errorText(error));
+    console.error("[HARVEST] Command failed:", errorText(error));
+
     const response = {
       content: `${EMOJIS.strawberry} I couldn't claim a card right now. Please try again later.`,
     };
@@ -115,7 +135,10 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       await interaction.editReply(response).catch(() => {});
     } else {
       await interaction
-        .reply({ ...response, flags: MessageFlags.Ephemeral })
+        .reply({
+          ...response,
+          flags: MessageFlags.Ephemeral,
+        })
         .catch(() => {});
     }
   } finally {
@@ -127,6 +150,7 @@ function formatTime(ms: number): string {
   const totalSeconds = Math.ceil(ms / 1000);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
+
   return minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
 }
 
