@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Card } from "../types";
 import { supabase } from "./supabase";
 
@@ -20,23 +21,26 @@ export async function addCardsToInventory(
     if (existing) {
       const { data: updated, error: updateError } = await supabase
         .from("inventory")
-        .update({ quantity: existing.quantity + 1 })
+        .update({ quantity: Number(existing.quantity) + 1 })
         .eq("id", existing.id)
         .select("quantity")
         .single();
 
       if (updateError) throw updateError;
       if (!updated) {
-        throw new Error(`Could not read the updated quantity for ${card.card_code}.`);
+        throw new Error(
+          `Could not read the updated quantity for ${card.card_code}.`,
+        );
       }
 
-      finalQuantities.set(card.card_code, updated.quantity);
+      finalQuantities.set(card.card_code, Number(updated.quantity));
       continue;
     }
 
     const { data: inserted, error: insertError } = await supabase
       .from("inventory")
       .insert({
+        id: randomUUID(),
         user_id: userId,
         card_code: card.card_code,
         quantity: 1,
@@ -46,42 +50,13 @@ export async function addCardsToInventory(
 
     if (insertError) throw insertError;
     if (!inserted) {
-      throw new Error(`Could not read the new quantity for ${card.card_code}.`);
+      throw new Error(
+        `Could not read the new quantity for ${card.card_code}.`,
+      );
     }
 
-    finalQuantities.set(card.card_code, inserted.quantity);
+    finalQuantities.set(card.card_code, Number(inserted.quantity));
   }
 
   return finalQuantities;
-}
-
-export function formatCopyTotals(
-  cards: readonly Pick<Card, "card_code" | "idol">[],
-  finalQuantities: ReadonlyMap<string, number>,
-): string {
-  const received = new Map<string, { idol: string; quantity: number }>();
-
-  for (const card of cards) {
-    const entry = received.get(card.card_code);
-    if (entry) {
-      entry.quantity += 1;
-    } else {
-      received.set(card.card_code, { idol: card.idol, quantity: 1 });
-    }
-  }
-
-  const lines = [...received.entries()].map(([cardCode, card]) => {
-    const owned = finalQuantities.get(cardCode);
-    if (owned === undefined) {
-      throw new Error(`Missing updated inventory quantity for ${cardCode}.`);
-    }
-
-    const receivedLabel = card.quantity === 1 ? "copy" : "copies";
-    return (
-      `• **${card.idol}** (\`${cardCode}\`): +${card.quantity} ${receivedLabel}; ` +
-      `you now own **${owned}** total.`
-    );
-  });
-
-  return `**Your updated card totals**\n${lines.join("\n")}`;
 }
