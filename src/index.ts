@@ -1,6 +1,6 @@
 
 import { createClient } from "@supabase/supabase-js";
-import { config } from "../config";
+import { config } from "./config";
 
 const storageClient = createClient(config.supabaseUrl, config.supabaseKey);
 
