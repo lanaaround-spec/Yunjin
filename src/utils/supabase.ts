@@ -40,6 +40,7 @@ function identifier(value: string): string {
   if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(value)) {
     throw new Error(`Invalid database identifier: ${value}`);
   }
+
   return `"${value}"`;
 }
 
@@ -182,6 +183,7 @@ class QueryBuilder {
     this.sort =
       ` ORDER BY ${identifier(column)} ` +
       ((options?.ascending ?? true) ? "ASC" : "DESC");
+
     return this;
   }
 
@@ -275,7 +277,9 @@ class QueryBuilder {
 
               try {
                 cards = __cards ? JSON.parse(__cards) : null;
-              } catch {}
+              } catch (error) {
+                console.error("[D1 JOIN PARSE ERROR]", error);
+              }
 
               return { ...inventory, cards };
             }),
@@ -371,10 +375,16 @@ class QueryBuilder {
         count: this.exactCount ? deleted.length : null,
       };
     } catch (error: any) {
+      console.error("[D1 DATABASE ERROR]", {
+        table: this.table,
+        operation: this.operation,
+        error,
+      });
+
       return {
         data: null,
         error: {
-          message: error.message || "Database error",
+          message: error?.message || "Database error",
         },
         count: null,
       };
