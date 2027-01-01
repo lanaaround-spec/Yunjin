@@ -49,6 +49,14 @@ function valueForDatabase(value: any): any {
   return value;
 }
 
+function filterValue(column: string, value: any): any {
+  if (column === "droppable" && typeof value === "boolean") {
+    return String(value);
+  }
+
+  return valueForDatabase(value);
+}
+
 function parseColumns(columns: string): {
   fields: string[];
   joined: boolean;
@@ -115,19 +123,19 @@ class QueryBuilder {
 
   eq(column: string, value: any): this {
     this.filters.push(`${identifier(column)} = ?`);
-    this.params.push(valueForDatabase(value));
+    this.params.push(filterValue(column, value));
     return this;
   }
 
   neq(column: string, value: any): this {
     this.filters.push(`${identifier(column)} != ?`);
-    this.params.push(valueForDatabase(value));
+    this.params.push(filterValue(column, value));
     return this;
   }
 
   gt(column: string, value: any): this {
     this.filters.push(`${identifier(column)} > ?`);
-    this.params.push(valueForDatabase(value));
+    this.params.push(filterValue(column, value));
     return this;
   }
 
@@ -140,7 +148,11 @@ class QueryBuilder {
     this.filters.push(
       `${identifier(column)} IN (${values.map(() => "?").join(",")})`
     );
-    this.params.push(...values.map(valueForDatabase));
+
+    this.params.push(
+      ...values.map((value) => filterValue(column, value))
+    );
+
     return this;
   }
 
@@ -158,7 +170,10 @@ class QueryBuilder {
 
       if (!match) throw new Error("Unsupported OR filter.");
 
-      this.params.push(match[2] === "true" ? 1 : 0);
+      this.params.push(
+        filterValue(match[1], match[2] === "true")
+      );
+
       return `${identifier(match[1])} = ?`;
     });
 
@@ -326,7 +341,7 @@ class QueryBuilder {
         for (const row of rows) {
           const result = await query(
             `INSERT INTO ${this.table} (${columns}) VALUES (${placeholders})${returning}`,
-            keys.map((key) => valueForDatabase(row[key]))
+            keys.map((key) => filterValue(key, row[key]))
           );
 
           allRows.push(...(result.results || []));
@@ -354,7 +369,7 @@ class QueryBuilder {
           `${this.where()}${returning}`;
 
         const result = await query(sql, [
-          ...keys.map((key) => valueForDatabase(this.payload[key])),
+          ...keys.map((key) => filterValue(key, this.payload[key])),
           ...params,
         ]);
 
