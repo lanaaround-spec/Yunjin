@@ -1,3 +1,4 @@
+
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -8,6 +9,7 @@ import {
   Message,
   MessageFlags,
 } from "discord.js";
+import { randomUUID } from "node:crypto";
 import { COOLDOWNS, DROP_EXPIRY_MS, EMOJIS } from "../config";
 import type { Card } from "../types";
 import { getOrCreateUser, updateUser } from "./economy";
@@ -50,14 +52,30 @@ type DropButtonUpdate =
 const busyMessages = new Set<string>();
 const busyUsers = new Set<string>();
 
+const openDropButtons = new Map<
+  string,
+  {
+    slot: number;
+    cardCode: string;
+    creatorId: string;
+    createdAtMs: number;
+  }
+>();
+
 export function getOtherDropClaimCooldownRemaining(
   lastOtherDropClaim: string | null | undefined,
   now = Date.now(),
 ): number {
   if (!lastOtherDropClaim) return 0;
+
   const lastClaimAt = new Date(lastOtherDropClaim).getTime();
+
   if (!Number.isFinite(lastClaimAt)) return 0;
-  return Math.max(lastClaimAt + COOLDOWNS.otherDropClaim - now, 0);
+
+  return Math.max(
+    lastClaimAt + COOLDOWNS.otherDropClaim - now,
+    0,
+  );
 }
 
 export function getSharedDropClaimCooldownRemaining(
@@ -67,7 +85,11 @@ export function getSharedDropClaimCooldownRemaining(
   now = Date.now(),
 ): number {
   if (userId === creatorId) return 0;
-  return getOtherDropClaimCooldownRemaining(lastOtherDropClaim, now);
+
+  return getOtherDropClaimCooldownRemaining(
+    lastOtherDropClaim,
+    now,
+  );
 }
 
 export function buildSharedDropRow(
@@ -76,15 +98,23 @@ export function buildSharedDropRow(
   createdAtMs: number,
 ): ActionRowBuilder<ButtonBuilder> {
   const buttons = cards.map((card, slot) => {
-    const customId =
-      `shared_drop:open:${slot}:${creatorId}:${createdAtMs}:` +
-      encodeURIComponent(card.card_code);
-    if (customId.length > 100) {
-      throw new Error(`Card code is too long for a drop button: ${card.card_code}`);
-    }
+    const token = randomUUID().replace(/-/g, "").slice(0, 12);
+
+    openDropButtons.set(token, {
+      slot,
+      cardCode: card.card_code,
+      creatorId,
+      createdAtMs,
+    });
+
+    const timer = setTimeout(() => {
+      openDropButtons.delete(token);
+    }, DROP_EXPIRY_MS + 60_000);
+
+    timer.unref?.();
 
     return new ButtonBuilder()
-      .setCustomId(customId)
+      .setCustomId(`shared_drop:open:${token}`)
       .setLabel(`Claim #${slot + 1}`)
       .setStyle(ButtonStyle.Primary);
   });
@@ -96,10 +126,15 @@ export function scheduleSharedDropExpiry(
   message: Message,
   createdAtMs: number,
 ): void {
-  const delay = Math.max(createdAtMs + DROP_EXPIRY_MS - Date.now(), 0);
+  const delay = Math.max(
+    createdAtMs + DROP_EXPIRY_MS - Date.now(),
+    0,
+  );
+
   const timer = setTimeout(() => {
     void expireSharedDrop(message, createdAtMs);
   }, delay);
+
   timer.unref?.();
 }
 
@@ -114,9 +149,12 @@ export async function handleSharedDropClaim(
     return;
   }
 
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  await interaction.deferReply({
+    flags: MessageFlags.Ephemeral,
+  });
 
   const selected = parseDropButton(interaction.customId);
+
   if (!selected || selected.state !== "open") {
     await interaction.editReply(
       selected?.state === "expired"
@@ -127,8 +165,14 @@ export async function handleSharedDropClaim(
   }
 
   const messageId = interaction.message.id;
-  if (busyMessages.has(messageId) || busyUsers.has(interaction.user.id)) {
-    await interaction.editReply("Another claim is being processed. Please try again.");
+
+  if (
+    busyMessages.has(messageId) ||
+    busyUsers.has(interaction.user.id)
+  ) {
+    await interaction.editReply(
+      "Another claim is being processed. Please try again.",
+    );
     return;
   }
 
@@ -137,63 +181,92 @@ export async function handleSharedDropClaim(
 
   try {
     const message = await interaction.message.fetch();
-    if (Date.now() >= selected.createdAtMs + DROP_EXPIRY_MS) {
+
+    if (
+      Date.now() >=
+      selected.createdAtMs + DROP_EXPIRY_MS
+    ) {
       await markDropExpired(message, selected.createdAtMs);
-      await interaction.editReply("This drop expired after 30 seconds.");
+      await interaction.editReply(
+        "This drop expired after 30 seconds.",
+      );
       return;
     }
 
     const buttons = message.components.flatMap((row) => {
       if (row.type !== ComponentType.ActionRow) return [];
+
       return row.components.filter(
-        (component) => component.type === ComponentType.Button,
+        (component) =>
+          component.type === ComponentType.Button,
       );
     });
 
     const selectedButton = buttons.find(
-      (button) => button.customId === interaction.customId && !button.disabled,
+      (button) =>
+        button.customId === interaction.customId &&
+        !button.disabled,
     );
 
     if (!selectedButton) {
-      await interaction.editReply("Someone already claimed that card.");
+      await interaction.editReply(
+        "Someone already claimed that card.",
+      );
       return;
     }
 
     const alreadyClaimed = buttons.some((button) => {
-      const claim = button.customId ? parseDropButton(button.customId) : null;
-      return claim?.state === "claimed" && claim.userId === interaction.user.id;
+      const claim = button.customId
+        ? parseDropButton(button.customId)
+        : null;
+
+      return (
+        claim?.state === "claimed" &&
+        claim.userId === interaction.user.id
+      );
     });
 
-        if (alreadyClaimed) {
-      await interaction.editReply("You can claim only one card from each drop.");
+    if (alreadyClaimed) {
+      await interaction.editReply(
+        "You can claim only one card from each drop.",
+      );
       return;
     }
 
-    // ========== NEW: Starter must claim first ==========
-    const isCreator = interaction.user.id === selected.creatorId;
+    const isCreator =
+      interaction.user.id === selected.creatorId;
 
     if (!isCreator) {
       const creatorHasClaimed = buttons.some((button) => {
-        const claim = button.customId ? parseDropButton(button.customId) : null;
-        return claim?.state === "claimed" && claim.userId === selected.creatorId;
+        const claim = button.customId
+          ? parseDropButton(button.customId)
+          : null;
+
+        return (
+          claim?.state === "claimed" &&
+          claim.userId === selected.creatorId
+        );
       });
 
       if (!creatorHasClaimed) {
         await interaction.editReply(
-          `${EMOJIS.strawberry} The person who started this drop must claim a card first.`
+          `${EMOJIS.strawberry} The person who started this drop must claim a card first.`,
         );
         return;
       }
     }
-    // ========== END NEW ==========
 
     const user = await getOrCreateUser(interaction.user.id);
-    const isOtherPlayerDrop = interaction.user.id !== selected.creatorId;
-    const claimRemaining = getSharedDropClaimCooldownRemaining(
-      interaction.user.id,
-      selected.creatorId,
-      user.last_other_drop_claim,
-    );
+
+    const isOtherPlayerDrop =
+      interaction.user.id !== selected.creatorId;
+
+    const claimRemaining =
+      getSharedDropClaimCooldownRemaining(
+        interaction.user.id,
+        selected.creatorId,
+        user.last_other_drop_claim,
+      );
 
     if (claimRemaining > 0) {
       await interaction.editReply(
@@ -202,21 +275,30 @@ export async function handleSharedDropClaim(
       return;
     }
 
-    const { data: card, error: cardError } = await supabase
-      .from("cards")
-      .select("*")
-      .eq("card_code", selected.cardCode)
-      .maybeSingle();
+    const { data: card, error: cardError } =
+      await supabase
+        .from("cards")
+        .select("*")
+        .eq("card_code", selected.cardCode)
+        .maybeSingle();
 
     if (cardError) throw cardError;
+
     if (!card) {
-      await interaction.editReply("That card is no longer in the collection.");
+      await interaction.editReply(
+        "That card is no longer in the collection.",
+      );
       return;
     }
 
     const typedCard = card as Card;
+
     const originalRows = cloneButtonRows(message);
-    const originalEmbeds = message.embeds.map((embed) => EmbedBuilder.from(embed));
+
+    const originalEmbeds = message.embeds.map((embed) =>
+      EmbedBuilder.from(embed),
+    );
+
     const claimedRows = cloneButtonRows(message, {
       state: "claim",
       slot: selected.slot,
@@ -231,14 +313,16 @@ export async function handleSharedDropClaim(
       interaction.user.id,
     );
 
-    // Only update embed + buttons (no files → only one image stays)
     const reservedMessage = await message.edit({
       components: claimedRows,
       embeds: [claimedEmbed],
     });
 
-    const previousOtherDropClaim = user.last_other_drop_claim ?? null;
+    const previousOtherDropClaim =
+      user.last_other_drop_claim ?? null;
+
     const claimTimestamp = new Date().toISOString();
+
     let copyTotals: Map<string, number> | undefined;
 
     try {
@@ -247,7 +331,11 @@ export async function handleSharedDropClaim(
           last_other_drop_claim: claimTimestamp,
         });
       }
-      copyTotals = await addCardsToInventory(interaction.user.id, [typedCard]);
+
+      copyTotals = await addCardsToInventory(
+        interaction.user.id,
+        [typedCard],
+      );
     } catch (error) {
       await reservedMessage
         .edit({
@@ -255,11 +343,13 @@ export async function handleSharedDropClaim(
           embeds: originalEmbeds,
         })
         .catch(() => {});
+
       if (isOtherPlayerDrop) {
         await updateUser(interaction.user.id, {
           last_other_drop_claim: previousOtherDropClaim,
         }).catch(() => {});
       }
+
       throw error;
     }
 
@@ -273,8 +363,16 @@ export async function handleSharedDropClaim(
         reservedMessage.components,
         false,
       );
-      await closeDropWithResults(reservedMessage, claimedEmbed, resultsEmbed).catch(
-        (err) => console.error("Could not post drop results:", err),
+
+      await closeDropWithResults(
+        reservedMessage,
+        claimedEmbed,
+        resultsEmbed,
+      ).catch((err) =>
+        console.error(
+          "Could not post drop results:",
+          errorText(err),
+        ),
       );
     }
 
@@ -293,9 +391,15 @@ export async function handleSharedDropClaim(
       embeds: [rewardEmbed],
     });
   } catch (error) {
-    console.error("Shared-drop claim failed:", errorText(error));
+    console.error(
+      "Shared-drop claim failed:",
+      errorText(error),
+    );
+
     await interaction
-      .editReply("The claim could not be completed. Please try again.")
+      .editReply(
+        "The claim could not be completed. Please try again.",
+      )
       .catch(() => {});
   } finally {
     busyMessages.delete(messageId);
@@ -303,33 +407,34 @@ export async function handleSharedDropClaim(
   }
 }
 
-function parseDropButton(customId: string): DropButton | null {
+function parseDropButton(
+  customId: string,
+): DropButton | null {
   const parts = customId.split(":");
+
   if (parts[0] !== "shared_drop") return null;
 
-  if (parts[1] === "open" && parts.length === 6) {
-    const slot = Number(parts[2]);
-    const createdAtMs = Number(parts[4]);
-    if (!Number.isInteger(slot) || slot < 0 || slot > 2) return null;
-    if (!Number.isSafeInteger(createdAtMs)) return null;
-    try {
-      return {
-        state: "open",
-        slot,
-        creatorId: parts[3],
-        createdAtMs,
-        cardCode: decodeURIComponent(parts[5]),
-      };
-    } catch {
-      return null;
-    }
+  if (parts[1] === "open" && parts.length === 3) {
+    const saved = openDropButtons.get(parts[2]);
+
+    if (!saved) return null;
+
+    return {
+      state: "open",
+      ...saved,
+    };
   }
 
   if (parts[1] === "claimed" && parts.length === 6) {
     const slot = Number(parts[2]);
     const createdAtMs = Number(parts[5]);
-    if (!Number.isInteger(slot) || slot < 0 || slot > 2) return null;
+
+    if (!Number.isInteger(slot) || slot < 0 || slot > 2) {
+      return null;
+    }
+
     if (!Number.isSafeInteger(createdAtMs)) return null;
+
     return {
       state: "claimed",
       slot,
@@ -342,9 +447,19 @@ function parseDropButton(customId: string): DropButton | null {
   if (parts[1] === "expired" && parts.length === 5) {
     const slot = Number(parts[2]);
     const createdAtMs = Number(parts[4]);
-    if (!Number.isInteger(slot) || slot < 0 || slot > 2) return null;
+
+    if (!Number.isInteger(slot) || slot < 0 || slot > 2) {
+      return null;
+    }
+
     if (!Number.isSafeInteger(createdAtMs)) return null;
-    return { state: "expired", slot, creatorId: parts[3], createdAtMs };
+
+    return {
+      state: "expired",
+      slot,
+      creatorId: parts[3],
+      createdAtMs,
+    };
   }
 
   return null;
@@ -360,10 +475,14 @@ function cloneButtonRows(
     if (row.type !== ComponentType.ActionRow) continue;
 
     const buttons: ButtonBuilder[] = [];
+
     for (const component of row.components) {
       if (component.type !== ComponentType.Button) continue;
 
-      const button = ButtonBuilder.from(component.toJSON());
+      const button = ButtonBuilder.from(
+        component.toJSON(),
+      );
+
       const parsed = component.customId
         ? parseDropButton(component.customId)
         : null;
@@ -396,7 +515,11 @@ function cloneButtonRows(
     }
 
     if (buttons.length > 0) {
-      rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(buttons));
+      rows.push(
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+          buttons,
+        ),
+      );
     }
   }
 
@@ -407,34 +530,57 @@ async function expireSharedDrop(
   message: Message,
   createdAtMs: number,
 ): Promise<void> {
-  const remaining = createdAtMs + DROP_EXPIRY_MS - Date.now();
+  const remaining =
+    createdAtMs + DROP_EXPIRY_MS - Date.now();
+
   if (remaining > 0) {
     scheduleSharedDropExpiry(message, createdAtMs);
     return;
   }
 
   if (busyMessages.has(message.id)) {
-    const retry = setTimeout(() => void expireSharedDrop(message, createdAtMs), 500);
+    const retry = setTimeout(
+      () => void expireSharedDrop(message, createdAtMs),
+      500,
+    );
+
     retry.unref?.();
     return;
   }
 
   busyMessages.add(message.id);
+
   try {
     const latest = await message.fetch();
+
     const hasOpenCards = latest.components.some((row) => {
       if (row.type !== ComponentType.ActionRow) return false;
+
       return row.components.some((component) => {
-        if (component.type !== ComponentType.Button || !component.customId) return false;
+        if (
+          component.type !== ComponentType.Button ||
+          !component.customId
+        ) {
+          return false;
+        }
+
         const parsed = parseDropButton(component.customId);
-        return parsed?.state === "open" && parsed.createdAtMs === createdAtMs;
+
+        return (
+          parsed?.state === "open" &&
+          parsed.createdAtMs === createdAtMs
+        );
       });
     });
+
     if (!hasOpenCards) return;
 
     await markDropExpired(latest, createdAtMs);
   } catch (error) {
-    console.error("Could not expire a shared drop:", errorText(error));
+    console.error(
+      "Could not expire a shared drop:",
+      errorText(error),
+    );
   } finally {
     busyMessages.delete(message.id);
   }
@@ -445,12 +591,15 @@ async function markDropExpired(
   createdAtMs: number,
 ): Promise<void> {
   const source = message.embeds[0];
+
   if (!source) return;
 
   const expiredEmbed = EmbedBuilder.from(source);
 
   const imageUrl =
-    message.attachments.find((a) => a.name === "drop.png")?.url ||
+    message.attachments.find(
+      (a) => a.name === "drop.png",
+    )?.url ||
     message.attachments.first()?.url ||
     source.image?.url;
 
@@ -462,7 +611,11 @@ async function markDropExpired(
     true,
   );
 
-  await closeDropWithResults(message, expiredEmbed, resultsEmbed);
+  await closeDropWithResults(
+    message,
+    expiredEmbed,
+    resultsEmbed,
+  );
 }
 
 async function closeDropWithResults(
@@ -471,7 +624,9 @@ async function closeDropWithResults(
   resultsEmbed: EmbedBuilder,
 ): Promise<void> {
   const imageUrl =
-    message.attachments.find((a) => a.name === "drop.png")?.url ||
+    message.attachments.find(
+      (a) => a.name === "drop.png",
+    )?.url ||
     message.attachments.first()?.url ||
     message.embeds[0]?.image?.url;
 
@@ -497,13 +652,19 @@ function buildClaimedEmbed(
   userId: string,
 ): EmbedBuilder {
   const source = message.embeds[0];
-  if (!source) throw new Error("Shared-drop message has no card details.");
+
+  if (!source) {
+    throw new Error(
+      "Shared-drop message has no card details.",
+    );
+  }
 
   const embed = EmbedBuilder.from(source);
 
-  // Keep the image using CDN URL
   const imageUrl =
-    message.attachments.find((a) => a.name === "drop.png")?.url ||
+    message.attachments.find(
+      (a) => a.name === "drop.png",
+    )?.url ||
     message.attachments.first()?.url ||
     source.image?.url;
 
@@ -511,29 +672,44 @@ function buildClaimedEmbed(
     embed.setImage(imageUrl);
   }
 
-  // Update the description to show who claimed the card
   const lines = (source.description || "").split("\n");
+
   const updatedLines = lines.map((line) => {
     if (line.trim().startsWith(`**${claimedSlot + 1}.**`)) {
       if (line.includes("→ Claimed by")) return line;
+
       return `${line} → Claimed by <@${userId}>`;
     }
+
     return line;
   });
 
   embed.setDescription(updatedLines.join("\n"));
+
   return embed;
 }
 
-function areAllCardsClaimed(components: Message["components"]): boolean {
+function areAllCardsClaimed(
+  components: Message["components"],
+): boolean {
   const claimedSlots = new Set<number>();
 
   for (const row of components) {
     if (row.type !== ComponentType.ActionRow) continue;
+
     for (const component of row.components) {
-      if (component.type !== ComponentType.Button || !component.customId) continue;
+      if (
+        component.type !== ComponentType.Button ||
+        !component.customId
+      ) {
+        continue;
+      }
+
       const parsed = parseDropButton(component.customId);
-      if (parsed?.state === "claimed") claimedSlots.add(parsed.slot);
+
+      if (parsed?.state === "claimed") {
+        claimedSlots.add(parsed.slot);
+      }
     }
   }
 
@@ -549,9 +725,17 @@ function buildDropResultsEmbed(
 
   for (const row of components) {
     if (row.type !== ComponentType.ActionRow) continue;
+
     for (const component of row.components) {
-      if (component.type !== ComponentType.Button || !component.customId) continue;
+      if (
+        component.type !== ComponentType.Button ||
+        !component.customId
+      ) {
+        continue;
+      }
+
       const parsed = parseDropButton(component.customId);
+
       if (parsed?.state === "claimed") {
         claimers.set(parsed.slot, parsed.userId);
       }
@@ -563,10 +747,11 @@ function buildDropResultsEmbed(
   if (source.description) {
     const lines = source.description
       .split("\n")
-      .filter((l) => l.trim().startsWith("**"));
+      .filter((line) => line.trim().startsWith("**"));
 
     lines.forEach((line, index) => {
       const claimer = claimers.get(index);
+
       const status = claimer
         ? `→ Claimed by <@${claimer}>`
         : "→ Not claimed";
@@ -582,11 +767,14 @@ function buildDropResultsEmbed(
 
   return new EmbedBuilder()
     .setColor(0xff6b81)
-    .setTitle(expired ? "Drop Results" : "All Cards Claimed!")
+    .setTitle(
+      expired ? "Drop Results" : "All Cards Claimed!",
+    )
     .setDescription(
       (expired
         ? "The drop has ended. Here's who claimed each card:\n\n"
-        : "All three cards were claimed!\n\n") + resultLines.join("\n"),
+        : "All three cards were claimed!\n\n") +
+        resultLines.join("\n"),
     );
 }
 
@@ -594,10 +782,14 @@ function formatTime(ms: number): string {
   const totalSeconds = Math.floor(ms / 1000);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
+
   return `${minutes}m ${seconds}s`;
 }
 
 function errorText(error: unknown): string {
   if (error instanceof Error) return error.message;
-  return typeof error === "string" ? error : "Unknown error";
+
+  return typeof error === "string"
+    ? error
+    : "Unknown error";
 }
