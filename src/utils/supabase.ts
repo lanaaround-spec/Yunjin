@@ -1,4 +1,357 @@
+
 import { createClient } from "@supabase/supabase-js";
 import { config } from "../config";
 
-export const supabase = createClient(config.supabaseUrl, config.supabaseKey);
+const storageClient = createClient(config.supabaseUrl, config.supabaseKey);
+
+type Result = {
+  data: any;
+  error: any;
+  count?: number | null;
+};
+
+const apiUrl = process.env.D1_API_URL!;
+const apiSecret = process.env.D1_API_SECRET!;
+
+async function query(sql: string, params: any[] = []): Promise<any> {
+  if (!apiUrl || !apiSecret) {
+    throw new Error("D1_API_URL or D1_API_SECRET is missing.");
+  }
+
+  const response = await fetch(apiUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiSecret}`,
+    },
+    body: JSON.stringify({ sql, params }),
+  });
+
+  const result = await response.json() as any;
+
+  if (!response.ok || !result.success) {
+    throw new Error(result.error || "D1 database request failed.");
+  }
+
+  return result;
+}
+
+function identifier(value: string): string {
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(value)) {
+    throw new Error(`Invalid database identifier: ${value}`);
+  }
+  return `"${value}"`;
+}
+
+function valueForDatabase(value: any): any {
+  if (typeof value === "boolean") return value ? 1 : 0;
+  return value;
+}
+
+function parseColumns(columns: string): {
+  fields: string[];
+  joined: boolean;
+} {
+  const parts = columns.split(",").map((part) => part.trim());
+  const fields: string[] = [];
+  let joined = false;
+
+  for (const part of parts) {
+    const relation = part.match(/^cards\s*\((.*)\)$/s);
+
+    if (relation) {
+      joined = true;
+      for (const field of relation[1].split(",").map((x) => x.trim())) {
+        fields.push(`cards.${field}`);
+      }
+    } else if (part && part !== "*") {
+      fields.push(part);
+    }
+  }
+
+  return { fields, joined };
+}
+
+class QueryBuilder {
+  private table: string;
+  private columns = "*";
+  private filters: string[] = [];
+  private params: any[] = [];
+  private sort = "";
+  private maxRows?: number;
+  private operation: "select" | "insert" | "update" | "delete" = "select";
+  private payload: any;
+  private returning = false;
+  private exactCount = false;
+
+  constructor(table: string) {
+    this.table = identifier(table);
+  }
+
+  select(columns = "*"): this {
+    this.columns = columns;
+    if (this.operation !== "select") this.returning = true;
+    return this;
+  }
+
+  eq(column: string, value: any): this {
+    this.filters.push(`${identifier(column)} = ?`);
+    this.params.push(valueForDatabase(value));
+    return this;
+  }
+
+  neq(column: string, value: any): this {
+    this.filters.push(`${identifier(column)} != ?`);
+    this.params.push(valueForDatabase(value));
+    return this;
+  }
+
+  gt(column: string, value: any): this {
+    this.filters.push(`${identifier(column)} > ?`);
+    this.params.push(valueForDatabase(value));
+    return this;
+  }
+
+  in(column: string, values: any[]): this {
+    if (!values.length) {
+      this.filters.push("1 = 0");
+      return this;
+    }
+
+    this.filters.push(
+      `${identifier(column)} IN (${values.map(() => "?").join(",")})`
+    );
+    this.params.push(...values.map(valueForDatabase));
+    return this;
+  }
+
+  ilike(column: string, value: string): this {
+    this.filters.push(`LOWER(${identifier(column)}) = LOWER(?)`);
+    this.params.push(value);
+    return this;
+  }
+
+  or(expression: string): this {
+    const conditions = expression.split(",").map((part) => {
+      const match = part.trim().match(/^([a-zA-Z_][a-zA-Z0-9_]*)\.eq\.(true|false)$/);
+
+      if (!match) throw new Error("Unsupported OR filter.");
+
+      this.params.push(match[2] === "true" ? 1 : 0);
+      return `${identifier(match[1])} = ?`;
+    });
+
+    if (conditions.length) {
+      this.filters.push(`(${conditions.join(" OR ")})`);
+    }
+
+    return this;
+  }
+
+  order(column: string, options?: { ascending?: boolean }): this {
+    this.sort =
+      ` ORDER BY ${identifier(column)} ` +
+      ((options?.ascending ?? true) ? "ASC" : "DESC");
+    return this;
+  }
+
+  limit(count: number): this {
+    this.maxRows = count;
+    return this;
+  }
+
+  insert(data: any): this {
+    this.operation = "insert";
+    this.payload = data;
+    return this;
+  }
+
+  update(data: any): this {
+    this.operation = "update";
+    this.payload = data;
+    return this;
+  }
+
+  delete(options?: { count?: "exact" }): this {
+    this.operation = "delete";
+    this.exactCount = options?.count === "exact";
+    return this;
+  }
+
+  private where(): string {
+    return this.filters.length
+      ? ` WHERE ${this.filters.join(" AND ")}`
+      : "";
+  }
+
+  private async execute(): Promise<Result> {
+    try {
+      let sql = "";
+      const params = [...this.params];
+
+      if (this.operation === "select") {
+        const parsed = parseColumns(this.columns);
+
+        if (parsed.joined && this.table !== '"inventory"') {
+          throw new Error("Unsupported table relationship.");
+        }
+
+        if (parsed.joined) {
+          const inventoryFields = parsed.fields
+            .filter((field) => field.startsWith("inventory."))
+            .map((field) => `i.${identifier(field.split(".")[1])}`);
+
+          const cardFields = parsed.fields
+            .filter((field) => field.startsWith("cards."))
+            .map((field) => {
+              const name = field.split(".")[1];
+              return `'${name}', c.${identifier(name)}`;
+            });
+
+          const selected = [
+            ...inventoryFields,
+            `json_object(${cardFields.join(", ")}) AS "__cards"`,
+          ];
+
+          sql =
+            `SELECT ${selected.join(", ")} FROM "inventory" i ` +
+            `LEFT JOIN "cards" c ON i."card_code" = c."card_code"`;
+
+          const where = this.where().replaceAll('"', 'i."');
+          sql += where;
+
+          if (this.sort) sql += this.sort;
+          if (this.maxRows !== undefined) sql += ` LIMIT ${this.maxRows}`;
+
+          const result = await query(sql, params);
+
+          return {
+            data: (result.results || []).map((row: any) => {
+              const { __cards, ...inventory } = row;
+              let cards = null;
+
+              try {
+                cards = __cards ? JSON.parse(__cards) : null;
+              } catch {}
+
+              return { ...inventory, cards };
+            }),
+            error: null,
+          };
+        }
+
+        sql = `SELECT ${this.columns === "*" ? "*" : parsed.fields.map(identifier).join(", ")} FROM ${this.table}`;
+        sql += this.where();
+        sql += this.sort;
+        if (this.maxRows !== undefined) sql += ` LIMIT ${this.maxRows}`;
+
+        const result = await query(sql, params);
+        return { data: result.results || [], error: null };
+      }
+
+      if (this.operation === "insert") {
+        const rows = Array.isArray(this.payload) ? this.payload : [this.payload];
+        if (!rows.length) return { data: [], error: null };
+
+        const keys = Object.keys(rows[0]);
+        const columns = keys.map(identifier).join(", ");
+        const placeholders = keys.map(() => "?").join(", ");
+        const returning = this.returning ? " RETURNING *" : "";
+
+        const allRows = [];
+
+        for (const row of rows) {
+          const result = await query(
+            `INSERT INTO ${this.table} (${columns}) VALUES (${placeholders})${returning}`,
+            keys.map((key) => valueForDatabase(row[key]))
+          );
+          allRows.push(...(result.results || []));
+        }
+
+        return {
+          data: this.returning ? allRows : null,
+          error: null,
+        };
+      }
+
+      if (this.operation === "update") {
+        const keys = Object.keys(this.payload || {});
+        if (!keys.length) return { data: [], error: null };
+
+        const assignments = keys.map((key) => `${identifier(key)} = ?`).join(", ");
+        const returning = this.returning ? " RETURNING *" : "";
+
+        sql = `UPDATE ${this.table} SET ${assignments}${this.where()}${returning}`;
+        const result = await query(sql, [
+          ...keys.map((key) => valueForDatabase(this.payload[key])),
+          ...params,
+        ]);
+
+        return {
+          data: this.returning ? result.results || [] : null,
+          error: null,
+        };
+      }
+
+      sql = `DELETE FROM ${this.table}${this.where()} RETURNING *`;
+      const result = await query(sql, params);
+      const deleted = result.results || [];
+
+      return {
+        data: this.returning ? deleted : null,
+        error: null,
+        count: this.exactCount ? deleted.length : null,
+      };
+    } catch (error: any) {
+      return {
+        data: null,
+        error: { message: error.message || "Database error" },
+        count: null,
+      };
+    }
+  }
+
+  async single(): Promise<Result> {
+    const result = await this.execute();
+    if (result.error) return result;
+
+    if (!result.data || result.data.length !== 1) {
+      return {
+        data: null,
+        error: { message: "Expected exactly one row." },
+      };
+    }
+
+    return { ...result, data: result.data[0] };
+  }
+
+  async maybeSingle(): Promise<Result> {
+    const result = await this.execute();
+    if (result.error) return result;
+
+    if (!result.data || result.data.length === 0) {
+      return { ...result, data: null };
+    }
+
+    if (result.data.length > 1) {
+      return {
+        data: null,
+        error: { message: "Expected at most one row." },
+      };
+    }
+
+    return { ...result, data: result.data[0] };
+  }
+
+  then(resolve: any, reject: any): Promise<any> {
+    return this.execute().then(resolve, reject);
+  }
+}
+
+export const supabase = {
+  from(table: string) {
+    return new QueryBuilder(table);
+  },
+
+  storage: storageClient.storage,
+};
