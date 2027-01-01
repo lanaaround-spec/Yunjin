@@ -50,10 +50,6 @@ function valueForDatabase(value: any): any {
 }
 
 function filterValue(column: string, value: any): any {
-  if (column === "droppable" && typeof value === "boolean") {
-    return String(value);
-  }
-
   return valueForDatabase(value);
 }
 
