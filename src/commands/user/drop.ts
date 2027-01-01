@@ -1,3 +1,4 @@
+
 import {
   SlashCommandBuilder,
   ChatInputCommandInteraction,
@@ -64,6 +65,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   }
 
   const userId = interaction.user.id;
+  let dropStage = "loading user";
 
   if (!tryAcquireDropCreation(userId)) {
     return interaction.reply({
@@ -74,6 +76,8 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
   try {
     const user = await getOrCreateUser(userId);
+
+    dropStage = "checking cooldown";
 
     const remaining = getDropCooldownRemaining(
       user.last_drop,
@@ -89,6 +93,8 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     }
 
     await interaction.deferReply();
+
+    dropStage = "loading cards";
 
     const { data: cards, error } = await supabase
       .from("cards")
@@ -110,37 +116,25 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       });
     }
 
+    dropStage = "selecting cards";
+
     const dropped = pickWeightedCards(cards as Card[], 3, true);
+
+    dropStage = "generating drop image";
 
     const imageBuffer = await mergeCards(dropped);
 
+    dropStage = "uploading drop image";
+
     const fileName = `drops/drop-${userId}-${Date.now()}.png`;
 
-    let imageUrl: string;
+    const imageUrl = await uploadToR2(imageBuffer, fileName);
 
-    try {
-      imageUrl = await uploadToR2(imageBuffer, fileName);
-    } catch (error) {
-      console.error("[DROP] R2 upload failed:", error);
-
-      return interaction.editReply({
-        content: `${EMOJIS.strawberry} Failed to upload the drop image. Please try again.`,
-      });
-    }
+    dropStage = "creating claim buttons";
 
     const createdAtMs = Date.now();
 
-    let row: ReturnType<typeof buildSharedDropRow>;
-
-    try {
-      row = buildSharedDropRow(dropped, userId, createdAtMs);
-    } catch (error) {
-      console.error("[DROP] Could not create claim buttons:", error);
-
-      return interaction.editReply({
-        content: `${EMOJIS.strawberry} One of these cards has a code that's too long to use in a claim button.`,
-      });
-    }
+    const row = buildSharedDropRow(dropped, userId, createdAtMs);
 
     const cardList = dropped
       .map((card, index) => {
@@ -157,6 +151,8 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       .setImage(imageUrl)
       .setFooter({ text: `Started by ${interaction.user.username}` });
 
+    dropStage = "publishing drop";
+
     const dropMessage = await interaction.editReply({
       embeds: [embed],
       components: [row],
@@ -172,7 +168,11 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
     cleanupTimer.unref?.();
 
+    dropStage = "scheduling drop expiry";
+
     scheduleSharedDropExpiry(dropMessage, createdAtMs);
+
+    dropStage = "saving cooldown";
 
     await updateUser(userId, {
       last_drop: new Date(createdAtMs).toISOString(),
@@ -188,7 +188,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
         .catch(() => {});
     });
   } catch (error) {
-    console.error("[DROP] Command failed:", error);
+    console.error(`[DROP] Failed at stage: ${dropStage}`, error);
 
     const message = `${EMOJIS.strawberry} I couldn't start the drop. Please try again.`;
 
