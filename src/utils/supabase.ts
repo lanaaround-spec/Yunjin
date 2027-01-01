@@ -27,7 +27,7 @@ async function query(sql: string, params: any[] = []): Promise<any> {
     body: JSON.stringify({ sql, params }),
   });
 
-  const result = await response.json() as any;
+  const result = (await response.json()) as any;
 
   if (!response.ok || !result.success) {
     throw new Error(result.error || "D1 database request failed.");
@@ -96,6 +96,7 @@ class QueryBuilder {
   private params: any[] = [];
   private sort = "";
   private maxRows?: number;
+  private offsetRows = 0;
   private operation: "select" | "insert" | "update" | "delete" = "select";
   private payload: any;
   private returning = false;
@@ -167,6 +168,16 @@ class QueryBuilder {
     return this;
   }
 
+  not(column: string, operator: string, value: any): this {
+    if (operator === "is" && value === null) {
+      this.filters.push(`${identifier(column)} IS NOT NULL`);
+    } else {
+      throw new Error(`Unsupported NOT filter: ${operator}`);
+    }
+
+    return this;
+  }
+
   order(column: string, options?: { ascending?: boolean }): this {
     this.sort =
       ` ORDER BY ${identifier(column)} ` +
@@ -176,6 +187,12 @@ class QueryBuilder {
 
   limit(count: number): this {
     this.maxRows = count;
+    return this;
+  }
+
+  range(from: number, to: number): this {
+    this.maxRows = to - from + 1;
+    this.offsetRows = from;
     return this;
   }
 
@@ -244,8 +261,9 @@ class QueryBuilder {
           sql += where;
 
           if (this.sort) sql += this.sort;
+
           if (this.maxRows !== undefined) {
-            sql += ` LIMIT ${this.maxRows}`;
+            sql += ` LIMIT ${this.maxRows} OFFSET ${this.offsetRows}`;
           }
 
           const result = await query(sql, params);
@@ -276,7 +294,7 @@ class QueryBuilder {
         sql += this.sort;
 
         if (this.maxRows !== undefined) {
-          sql += ` LIMIT ${this.maxRows}`;
+          sql += ` LIMIT ${this.maxRows} OFFSET ${this.offsetRows}`;
         }
 
         const result = await query(sql, params);
@@ -406,7 +424,7 @@ class QueryBuilder {
     };
   }
 
-    then<TResult1 = Result, TResult2 = never>(
+  then<TResult1 = Result, TResult2 = never>(
     onfulfilled?: ((value: Result) => TResult1 | PromiseLike<TResult1>) | null,
     onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | null
   ): Promise<TResult1 | TResult2> {
