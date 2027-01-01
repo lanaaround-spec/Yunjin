@@ -76,7 +76,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 );
 
   const total = allCards.length;
-  const ownedCount = allCards.filter((c) => ownedCodes.has(c.card_code)).length;
+  const ownedCount = (allCards as Card[]).filter((c: Card) => ownedCodes.has(c.card_code)).length;
   const percent = Math.round((ownedCount / total) * 100);
 
   // Build title
