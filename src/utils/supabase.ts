@@ -198,9 +198,8 @@ class QueryBuilder {
 
         if (parsed.joined) {
           const inventoryFields = parsed.fields
-            .filter((field) => field.startsWith("inventory."))
-            .map((field) => `i.${identifier(field.split(".")[1])}`);
-
+  .filter((field) => !field.startsWith("cards."))
+  .map((field) => `i.${identifier(field.split(".").pop()!)}`);
           const cardFields = parsed.fields
             .filter((field) => field.startsWith("cards."))
             .map((field) => {
