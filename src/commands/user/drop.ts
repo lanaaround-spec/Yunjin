@@ -8,6 +8,7 @@ import { supabase } from "../../utils/supabase";
 import { getOrCreateUser, updateUser } from "../../utils/economy";
 import { mergeCards } from "../../utils/cards";
 import { pickWeightedCards } from "../../utils/random";
+import { uploadToR2 } from "../../utils/r2";
 import {
   buildSharedDropRow,
   scheduleSharedDropExpiry,
@@ -38,7 +39,9 @@ export function getDropCooldownRemaining(
   localLastDropAt?: number,
 ): number {
   let lastDropAt = lastDrop ? new Date(lastDrop).getTime() : Number.NaN;
+
   if (!Number.isFinite(lastDropAt)) lastDropAt = 0;
+
   if (
     localLastDropAt !== undefined &&
     Number.isFinite(localLastDropAt) &&
@@ -46,7 +49,9 @@ export function getDropCooldownRemaining(
   ) {
     lastDropAt = localLastDropAt;
   }
+
   if (lastDropAt === 0) return 0;
+
   return Math.max(lastDropAt + COOLDOWNS.drop - now, 0);
 }
 
@@ -59,6 +64,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   }
 
   const userId = interaction.user.id;
+
   if (!tryAcquireDropCreation(userId)) {
     return interaction.reply({
       content: "Your drop is already being created. Please wait for it to finish.",
@@ -68,11 +74,13 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
   try {
     const user = await getOrCreateUser(userId);
+
     const remaining = getDropCooldownRemaining(
       user.last_drop,
       Date.now(),
       recentSuccessfulDrops.get(userId),
     );
+
     if (remaining > 0) {
       return interaction.reply({
         content: `${EMOJIS.strawberry} You can drop again in **${formatTime(remaining)}**!`,
@@ -88,67 +96,56 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       .eq("droppable", true);
 
     if (error) {
-      console.error("Could not load cards for a drop:", error.message);
+      console.error("[DROP] Card database error:", error);
       return interaction.editReply({
         content: `${EMOJIS.strawberry} I couldn't load the card collection. Please try again.`,
       });
     }
 
+    console.log(`[DROP] Loaded ${cards?.length ?? 0} droppable cards`);
+
     if (!cards || cards.length < 3) {
       return interaction.editReply({
-        content: `${EMOJIS.strawberry} Not enough cards in the database yet!`,
+        content: `${EMOJIS.strawberry} Not enough cards are available right now!`,
       });
     }
 
-    // Weighted pick (unique cards)
     const dropped = pickWeightedCards(cards as Card[], 3, true);
 
-    // Generate the image
     const imageBuffer = await mergeCards(dropped);
 
-    // Upload to Supabase Storage
-    const fileName = `drop-${userId}-${Date.now()}.png`;
+    const fileName = `drops/drop-${userId}-${Date.now()}.png`;
 
-    const { error: uploadError } = await supabase.storage
-      .from("drops")
-      .upload(fileName, imageBuffer, {
-        contentType: "image/png",
-        upsert: false,
-      });
+    let imageUrl: string;
 
-    if (uploadError) {
-      console.error("Failed to upload drop image:", uploadError.message);
+    try {
+      imageUrl = await uploadToR2(imageBuffer, fileName);
+    } catch (error) {
+      console.error("[DROP] R2 upload failed:", error);
+
       return interaction.editReply({
         content: `${EMOJIS.strawberry} Failed to upload the drop image. Please try again.`,
       });
     }
 
-    // Get the public URL
-    const { data: publicUrlData } = supabase.storage
-      .from("drops")
-      .getPublicUrl(fileName);
-
-    const imageUrl = publicUrlData.publicUrl;
-
     const createdAtMs = Date.now();
 
     let row: ReturnType<typeof buildSharedDropRow>;
+
     try {
       row = buildSharedDropRow(dropped, userId, createdAtMs);
     } catch (error) {
-      console.error(
-        "Could not create shared-drop buttons:",
-        error instanceof Error ? error.message : "Unknown error",
-      );
+      console.error("[DROP] Could not create claim buttons:", error);
+
       return interaction.editReply({
         content: `${EMOJIS.strawberry} One of these cards has a code that's too long to use in a claim button.`,
       });
     }
 
-    // Clean card list
     const cardList = dropped
       .map((card, index) => {
         const era = card.era?.trim() || "Unknown";
+
         return `**${index + 1}.** __${card.idol}__ **${card.group}** — ${era} (Rarity ${card.rarity})`;
       })
       .join("\n");
@@ -156,9 +153,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     const embed = new EmbedBuilder()
       .setColor(0xff6b81)
       .setTitle(`${EMOJIS.strawberryA1} ${interaction.user.username}'s Drop!`)
-      .setDescription(
-        `${cardList}\n\nClick a button below to claim a card!`
-      )
+      .setDescription(`${cardList}\n\nClick a button below to claim a card!`)
       .setImage(imageUrl)
       .setFooter({ text: `Started by ${interaction.user.username}` });
 
@@ -168,11 +163,13 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     });
 
     recentSuccessfulDrops.set(userId, createdAtMs);
+
     const cleanupTimer = setTimeout(() => {
       if (recentSuccessfulDrops.get(userId) === createdAtMs) {
         recentSuccessfulDrops.delete(userId);
       }
     }, COOLDOWNS.drop);
+
     cleanupTimer.unref?.();
 
     scheduleSharedDropExpiry(dropMessage, createdAtMs);
@@ -180,10 +177,8 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     await updateUser(userId, {
       last_drop: new Date(createdAtMs).toISOString(),
     }).catch((error) => {
-      console.error(
-        "Could not save drop-creation cooldown:",
-        error instanceof Error ? error.message : "Unknown error",
-      );
+      console.error("[DROP] Could not save cooldown:", error);
+
       void interaction
         .followUp({
           content:
@@ -193,16 +188,18 @@ export async function execute(interaction: ChatInputCommandInteraction) {
         .catch(() => {});
     });
   } catch (error) {
-    console.error(
-      "Could not create a drop:",
-      error instanceof Error ? error.message : "Unknown error",
-    );
+    console.error("[DROP] Command failed:", error);
+
     const message = `${EMOJIS.strawberry} I couldn't start the drop. Please try again.`;
+
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply({ content: message }).catch(() => {});
     } else {
       await interaction
-        .reply({ content: message, flags: MessageFlags.Ephemeral })
+        .reply({
+          content: message,
+          flags: MessageFlags.Ephemeral,
+        })
         .catch(() => {});
     }
   } finally {
@@ -214,5 +211,6 @@ function formatTime(ms: number): string {
   const totalSeconds = Math.floor(ms / 1000);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
+
   return `${minutes}m ${seconds}s`;
 }
