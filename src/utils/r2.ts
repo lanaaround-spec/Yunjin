@@ -29,5 +29,5 @@ export async function uploadToR2(
     })
   );
 
-  return `${PUBLIC_URL}/${fileName}`;
+return `${PUBLIC_URL.replace(/\/+$/, "")}/${fileName.replace(/^\/+/, "")}`;
 }
