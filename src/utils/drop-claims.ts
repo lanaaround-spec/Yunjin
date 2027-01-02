@@ -16,6 +16,7 @@ import { getOrCreateUser, updateUser } from "./economy";
 import { supabase } from "./supabase";
 import { formatRarity } from "./rarity";
 import { addCardsToInventory, formatCopyTotals } from "./card-inventory";
+import { resolveCardImageUrl } from "./card-images";
 
 type DropButton =
   | {
@@ -383,8 +384,15 @@ export async function handleSharedDropClaim(
         `**${typedCard.idol}** (\`${typedCard.card_code}\`)\n` +
           `Rarity: ${formatRarity(typedCard.rarity)}\n\n` +
           formatCopyTotals([typedCard], copyTotals),
-      )
-      .setImage(typedCard.image_url);
+      );
+
+    const rewardImageUrl = resolveCardImageUrl(
+      typedCard.image_url,
+    );
+
+    if (rewardImageUrl) {
+      rewardEmbed.setImage(rewardImageUrl);
+    }
 
     await interaction.editReply({
       content: "Your card has been added to your collection.",
