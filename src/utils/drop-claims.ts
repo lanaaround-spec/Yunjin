@@ -119,7 +119,7 @@ export function buildSharedDropRow(
       .setStyle(ButtonStyle.Primary);
   });
 
-  return new ActionRowBuilder<ButtonBuilder>().addComponents(buttons);
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(...buttons);
 }
 
 export function scheduleSharedDropExpiry(
