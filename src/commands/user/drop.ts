@@ -190,7 +190,12 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   } catch (error) {
     console.error(`[DROP] Failed at stage: ${dropStage}`, error);
 
-    const message = `${EMOJIS.strawberry} Drop failed at: **${dropStage}**.`;
+    const errorDetails =
+  error instanceof Error ? error.message : String(error);
+
+     const message =
+  `${EMOJIS.strawberry} Drop failed at: **${dropStage}**.\n` +
+  `Error: \`${errorDetails.slice(0, 500)}\``;
 
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply({ content: message }).catch(() => {});
