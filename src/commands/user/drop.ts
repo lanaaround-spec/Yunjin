@@ -146,13 +146,19 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
     dropStage = "building drop embed";
 
-    const embed = new EmbedBuilder()
-      .setColor(0xff6b81)
-      .setTitle(`${EMOJIS.strawberryA1} ${interaction.user.username}'s Drop!`)
-      .setDescription(`${cardList}\n\nClick a button below to claim a card!`)
-      .setImage(imageUrl)
-      .setFooter({ text: `Started by ${interaction.user.username}` });
+    const embed = new EmbedBuilder();
 
+embed.setColor(0xff6b81);
+embed.setTitle(`${interaction.user.username}'s Drop!`);
+embed.setDescription(
+  `${cardList}\n\nClick a button below to claim a card!`,
+);
+embed.setImage(imageUrl);
+embed.setFooter({
+  text: `Started by ${interaction.user.username}`,
+});
+
+embed.toJSON();
     dropStage = "publishing drop";
 
     const dropMessage = await interaction.editReply({
