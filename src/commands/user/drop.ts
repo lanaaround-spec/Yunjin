@@ -127,14 +127,14 @@ export async function execute(interaction: ChatInputCommandInteraction) {
     dropStage = "uploading drop image";
 
     const fileName = `drops/drop-${userId}-${Date.now()}.png`;
-
     const imageUrl = await uploadToR2(imageBuffer, fileName);
 
-    dropStage = "creating claim buttons";
+    dropStage = "building button row";
 
     const createdAtMs = Date.now();
-
     const row = buildSharedDropRow(dropped, userId, createdAtMs);
+
+    dropStage = "building card description";
 
     const cardList = dropped
       .map((card, index) => {
@@ -143,6 +143,8 @@ export async function execute(interaction: ChatInputCommandInteraction) {
         return `**${index + 1}.** __${card.idol}__ **${card.group}** — ${era} (Rarity ${card.rarity})`;
       })
       .join("\n");
+
+    dropStage = "building drop embed";
 
     const embed = new EmbedBuilder()
       .setColor(0xff6b81)
@@ -190,12 +192,16 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   } catch (error) {
     console.error(`[DROP] Failed at stage: ${dropStage}`, error);
 
-    const errorDetails =
-  error instanceof Error ? error.message : String(error);
+    const errorDetails = (
+      error instanceof Error ? error.message : String(error)
+    )
+      .replace(/`/g, "'")
+      .replace(/\s+/g, " ")
+      .slice(0, 300);
 
-     const message =
-  `${EMOJIS.strawberry} Drop failed at: **${dropStage}**.\n` +
-  `Error: \`${errorDetails.slice(0, 500)}\``;
+    const message =
+      `${EMOJIS.strawberry} Drop failed at: **${dropStage}**.\n` +
+      `Error: ${errorDetails}`;
 
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply({ content: message }).catch(() => {});
