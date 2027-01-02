@@ -1,3 +1,4 @@
+
 import {
   SlashCommandBuilder,
   ChatInputCommandInteraction,
@@ -11,12 +12,14 @@ import {
   TextInputStyle,
   AttachmentBuilder,
 } from "discord.js";
+
 import { getOrCreateUser, updateUser } from "../../utils/economy";
 import { supabase } from "../../utils/supabase";
 import { mergeCards } from "../../utils/cards";
 import { pickWeightedCards } from "../../utils/random";
+import { addCardsToInventory } from "../../utils/card-inventory";
 import { EMOJIS } from "../../config";
-import { Card } from "../../types";
+import type { Card } from "../../types";
 
 const PACKS = [
   {
@@ -70,7 +73,7 @@ const PACKS = [
   {
     id: "yunjin",
     name: "Yunjin Pack",
-    price: 30000, // updated to 30k
+    price: 30000,
     cards: 5,
     type: "rarity5" as const,
     description: "5 random Rarity 5 cards",
@@ -81,38 +84,40 @@ export const data = new SlashCommandBuilder()
   .setName("shop")
   .setDescription("Buy card packs with berries");
 
-export async function execute(interaction: ChatInputCommandInteraction) {
+export async function execute(
+  interaction: ChatInputCommandInteraction,
+) {
   const user = await getOrCreateUser(interaction.user.id);
 
   const packList = PACKS.map(
-    (p) =>
-      `**${p.name}** — ${p.price.toLocaleString()} ${EMOJIS.strawberry}\n┗ ${p.description}`
+    (pack) =>
+      `**${pack.name}** — ${pack.price.toLocaleString()} ${EMOJIS.strawberry}\n┗ ${pack.description}`,
   ).join("\n\n");
 
   const embed = new EmbedBuilder()
     .setColor(0xff6b81)
     .setTitle(`${EMOJIS.strawberryA1} Berry Shop`)
     .setDescription(
-      `Your balance: **${user.berries.toLocaleString()}** berries\n\n${packList}`
+      `Your balance: **${user.berries.toLocaleString()}** berries\n\n${packList}`,
     )
     .setFooter({ text: "Click a button to buy a pack" });
 
   const row1 = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    PACKS.slice(0, 4).map((p) =>
+    PACKS.slice(0, 4).map((pack) =>
       new ButtonBuilder()
-        .setCustomId(`shop_${p.id}`)
-        .setLabel(p.name)
-        .setStyle(ButtonStyle.Primary)
-    )
+        .setCustomId(`shop_${pack.id}`)
+        .setLabel(pack.name)
+        .setStyle(ButtonStyle.Primary),
+    ),
   );
 
   const row2 = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    PACKS.slice(4).map((p) =>
+    PACKS.slice(4).map((pack) =>
       new ButtonBuilder()
-        .setCustomId(`shop_${p.id}`)
-        .setLabel(p.name)
-        .setStyle(ButtonStyle.Primary)
-    )
+        .setCustomId(`shop_${pack.id}`)
+        .setLabel(pack.name)
+        .setStyle(ButtonStyle.Primary),
+    ),
   );
 
   const message = await interaction.reply({
@@ -128,119 +133,207 @@ export async function execute(interaction: ChatInputCommandInteraction) {
   });
 
   collector.on("collect", async (i) => {
-    const packId = i.customId.replace("shop_", "");
-    const pack = PACKS.find((p) => p.id === packId);
-    if (!pack) return;
+    try {
+      const packId = i.customId.replace("shop_", "");
+      const pack = PACKS.find((item) => item.id === packId);
 
-    const currentUser = await getOrCreateUser(interaction.user.id);
+      if (!pack) return;
 
-    if (currentUser.berries < pack.price) {
-      return i.reply({
-        content: `${EMOJIS.strawberry} You need **${pack.price.toLocaleString()}** berries. You only have **${currentUser.berries.toLocaleString()}**.`,
-        ephemeral: true,
-      });
-    }
-
-    // Choice packs → idol and/or group
-    if (pack.type === "choice") {
-      const modal = new ModalBuilder()
-        .setCustomId(`shopmodal_${pack.id}`)
-        .setTitle(`${pack.name}`);
-
-      const idolInput = new TextInputBuilder()
-        .setCustomId("idol")
-        .setLabel("Idol name (optional)")
-        .setStyle(TextInputStyle.Short)
-        .setPlaceholder("e.g. Chaewon (leave empty for whole group)")
-        .setRequired(false);
-
-      const groupInput = new TextInputBuilder()
-        .setCustomId("group")
-        .setLabel("Group name (optional)")
-        .setStyle(TextInputStyle.Short)
-        .setPlaceholder("e.g. LE SSERAFIM")
-        .setRequired(false);
-
-      modal.addComponents(
-        new ActionRowBuilder<TextInputBuilder>().addComponents(idolInput),
-        new ActionRowBuilder<TextInputBuilder>().addComponents(groupInput)
+      const currentUser = await getOrCreateUser(
+        interaction.user.id,
       );
 
-      await i.showModal(modal);
-
-      try {
-        const modalSubmit = await i.awaitModalSubmit({
-          time: 60_000,
-          filter: (mi) =>
-            mi.customId === `shopmodal_${pack.id}` &&
-            mi.user.id === interaction.user.id,
+      if (currentUser.berries < pack.price) {
+        await i.reply({
+          content:
+            `${EMOJIS.strawberry} You need **${pack.price.toLocaleString()}** berries. ` +
+            `You only have **${currentUser.berries.toLocaleString()}**.`,
+          ephemeral: true,
         });
-
-        const idol = modalSubmit.fields.getTextInputValue("idol")?.trim() || "";
-        const group = modalSubmit.fields.getTextInputValue("group")?.trim() || "";
-
-        await modalSubmit.deferUpdate();
-
-        if (!idol && !group) {
-          return interaction.followUp({
-            content: `${EMOJIS.strawberry} Please enter an **idol**, a **group**, or both.`,
-            ephemeral: true,
-          });
-        }
-
-        let query = supabase
-          .from("cards")
-          .select("*")
-          .eq("droppable", true);
-
-        if (idol) query = query.ilike("idol", `%${idol}%`);
-        if (group) query = query.ilike("group", `%${group}%`);
-
-        const { data: matched } = await query;
-
-        if (!matched || matched.length === 0) {
-          const label = [idol, group].filter(Boolean).join(" / ");
-          return interaction.followUp({
-            content: `${EMOJIS.strawberry} No cards found matching **${label}**.`,
-            ephemeral: true,
-          });
-        }
-
-        const filterName = [idol, group].filter(Boolean).join(" • ");
-        await processPack(interaction, pack, matched, currentUser, filterName);
-        collector.stop();
-      } catch {
-        // Modal timed out
+        return;
       }
-      return;
+
+      // Choice packs
+      if (pack.type === "choice") {
+        const modal = new ModalBuilder()
+          .setCustomId(`shopmodal_${pack.id}`)
+          .setTitle(pack.name);
+
+        const idolInput = new TextInputBuilder()
+          .setCustomId("idol")
+          .setLabel("Idol name (optional)")
+          .setStyle(TextInputStyle.Short)
+          .setPlaceholder(
+            "e.g. Chaewon (leave empty for whole group)",
+          )
+          .setRequired(false);
+
+        const groupInput = new TextInputBuilder()
+          .setCustomId("group")
+          .setLabel("Group name (optional)")
+          .setStyle(TextInputStyle.Short)
+          .setPlaceholder("e.g. LE SSERAFIM")
+          .setRequired(false);
+
+        modal.addComponents(
+          new ActionRowBuilder<TextInputBuilder>().addComponents(
+            idolInput,
+          ),
+          new ActionRowBuilder<TextInputBuilder>().addComponents(
+            groupInput,
+          ),
+        );
+
+        await i.showModal(modal);
+
+        try {
+          const modalSubmit = await i.awaitModalSubmit({
+            time: 60_000,
+            filter: (mi) =>
+              mi.customId === `shopmodal_${pack.id}` &&
+              mi.user.id === interaction.user.id,
+          });
+
+          const idol =
+            modalSubmit.fields
+              .getTextInputValue("idol")
+              .trim();
+
+          const group =
+            modalSubmit.fields
+              .getTextInputValue("group")
+              .trim();
+
+          await modalSubmit.deferUpdate();
+
+          if (!idol && !group) {
+            await interaction.followUp({
+              content:
+                `${EMOJIS.strawberry} Please enter an **idol**, ` +
+                `a **group**, or both.`,
+              ephemeral: true,
+            });
+            return;
+          }
+
+          let query = supabase
+            .from("cards")
+            .select("*")
+            .eq("droppable", true);
+
+          if (idol) {
+            query = query.ilike("idol", `%${idol}%`);
+          }
+
+          if (group) {
+            query = query.ilike("group", `%${group}%`);
+          }
+
+          const { data: matched, error } = await query;
+
+          if (error) {
+            console.error("[SHOP] Choice card lookup failed:", error);
+
+            await interaction.followUp({
+              content:
+                `${EMOJIS.strawberry} Couldn't load matching cards. Please try again.`,
+              ephemeral: true,
+            });
+            return;
+          }
+
+          if (!matched || matched.length === 0) {
+            const label = [idol, group]
+              .filter(Boolean)
+              .join(" / ");
+
+            await interaction.followUp({
+              content:
+                `${EMOJIS.strawberry} No cards found matching **${label}**.`,
+              ephemeral: true,
+            });
+            return;
+          }
+
+          const filterName = [idol, group]
+            .filter(Boolean)
+            .join(" • ");
+
+          await processPack(
+            interaction,
+            pack,
+            matched as Card[],
+            currentUser,
+            filterName,
+          );
+
+          collector.stop();
+        } catch (error) {
+          console.error("[SHOP] Choice modal failed:", error);
+        }
+
+        return;
+      }
+
+      // Random and Rarity 5 packs
+      await i.deferUpdate();
+
+      let query = supabase
+        .from("cards")
+        .select("*")
+        .eq("droppable", true);
+
+      if (pack.type === "rarity5") {
+        query = query.eq("rarity", 5);
+      }
+
+      const { data: cards, error } = await query;
+
+      if (error) {
+        console.error("[SHOP] Card lookup failed:", error);
+
+        await interaction.followUp({
+          content:
+            `${EMOJIS.strawberry} Couldn't load cards for this pack.`,
+          ephemeral: true,
+        });
+        return;
+      }
+
+      if (!cards || cards.length === 0) {
+        await interaction.followUp({
+          content:
+            `${EMOJIS.strawberry} No cards are available for this pack right now.`,
+          ephemeral: true,
+        });
+        return;
+      }
+
+      await processPack(
+        interaction,
+        pack,
+        cards as Card[],
+        currentUser,
+      );
+
+      collector.stop();
+    } catch (error) {
+      console.error("[SHOP] Purchase handler failed:", error);
+
+      if (!i.replied && !i.deferred) {
+        await i.reply({
+          content:
+            `${EMOJIS.strawberry} Something went wrong with this purchase.`,
+          ephemeral: true,
+        }).catch(() => {});
+      }
     }
-
-    // Random or Rarity 5 packs
-    await i.deferUpdate();
-
-    let query = supabase.from("cards").select("*").eq("droppable", true);
-
-    if (pack.type === "rarity5") {
-      query = query.eq("rarity", 5);
-    }
-
-    const { data: cards } = await query;
-
-    if (!cards || cards.length === 0) {
-      return interaction.followUp({
-        content: `${EMOJIS.strawberry} No cards available for this pack right now.`,
-        ephemeral: true,
-      });
-    }
-
-    await processPack(interaction, pack, cards, currentUser);
-    collector.stop();
   });
 
-  collector.on("end", async (collected) => {
-    if (collected.size === 0) {
-      await interaction.editReply({ components: [] }).catch(() => {});
-    }
+  collector.on("end", async () => {
+    await interaction.editReply({
+      components: [],
+    }).catch(() => {});
   });
 }
 
@@ -249,53 +342,92 @@ async function processPack(
   pack: (typeof PACKS)[0],
   pool: Card[],
   user: any,
-  filterName?: string
+  filterName?: string,
 ) {
-  await updateUser(interaction.user.id, {
-    berries: user.berries - pack.price,
-  });
-
   let chosen: Card[];
 
   if (pack.type === "rarity5") {
     chosen = [];
+
     for (let i = 0; i < pack.cards; i++) {
-      chosen.push(pool[Math.floor(Math.random() * pool.length)]);
+      chosen.push(
+        pool[Math.floor(Math.random() * pool.length)],
+      );
     }
   } else {
-    chosen = pickWeightedCards(pool, pack.cards, false);
+    chosen = pickWeightedCards(
+      pool,
+      pack.cards,
+      false,
+    );
   }
 
-  for (const card of chosen) {
-    const { data: existing } = await supabase
-      .from("inventory")
-      .select("*")
-      .eq("user_id", interaction.user.id)
-      .eq("card_code", card.card_code)
-      .single();
-
-    if (existing) {
-      await supabase
-        .from("inventory")
-        .update({ quantity: existing.quantity + 1 })
-        .eq("id", existing.id);
-    } else {
-      await supabase.from("inventory").insert({
-        user_id: interaction.user.id,
-        card_code: card.card_code,
-        quantity: 1,
-      });
-    }
+  if (chosen.length === 0) {
+    await interaction.followUp({
+      content:
+        `${EMOJIS.strawberry} No cards could be selected.`,
+      ephemeral: true,
+    });
+    return;
   }
 
-  const cardsForImage = chosen.slice(0, 5);
-  const buffer = await mergeCards(cardsForImage);
-  const attachment = new AttachmentBuilder(buffer, { name: "pack.png" });
+  // Deduct berries
+  await updateUser(interaction.user.id, {
+    berries: user.berries - pack.price,
+  });
+
+  // Save cards using the shared D1 inventory helper
+  try {
+    await addCardsToInventory(
+      interaction.user.id,
+      chosen,
+    );
+  } catch (error) {
+    console.error("[SHOP] Inventory save failed:", error);
+
+    // Refund if inventory saving fails
+    await updateUser(interaction.user.id, {
+      berries: user.berries,
+    }).catch((refundError) => {
+      console.error("[SHOP] Refund failed:", refundError);
+    });
+
+    await interaction.followUp({
+      content:
+        `${EMOJIS.strawberry} Your cards couldn't be saved. ` +
+        `Your purchase was refunded if the refund succeeded.`,
+      ephemeral: true,
+    });
+
+    return;
+  }
+
+  // Generate pack image
+  let buffer: Buffer;
+
+  try {
+    buffer = await mergeCards(chosen.slice(0, 5));
+  } catch (error) {
+    console.error("[SHOP] Pack image generation failed:", error);
+
+    await interaction.followUp({
+      content:
+        `${EMOJIS.strawberry} Your cards were saved, but the pack image couldn't be generated.`,
+      ephemeral: true,
+    });
+
+    return;
+  }
+
+  const attachment = new AttachmentBuilder(buffer, {
+    name: "pack.png",
+  });
 
   const cardList = chosen
     .map(
-      (c) =>
-        `• **${c.idol}** (\`${c.card_code}\`) • ${c.era || "Unknown"} • R${c.rarity}`
+      (card) =>
+        `• **${card.idol}** (\`${card.card_code}\`) • ` +
+        `${card.era || "Unknown"} • R${card.rarity}`,
     )
     .join("\n");
 
@@ -305,11 +437,12 @@ async function processPack(
     .setDescription(
       `You spent **${pack.price.toLocaleString()}** berries.` +
         (filterName ? `\nFilter: **${filterName}**` : "") +
-        `\n\n**Cards received (${chosen.length}):**\n${cardList}`
+        `\n\n**Cards received (${chosen.length}):**\n${cardList}`,
     )
     .setImage("attachment://pack.png")
     .setFooter({
-      text: `New balance: ${(user.berries - pack.price).toLocaleString()} berries`,
+      text:
+        `New balance: ${(user.berries - pack.price).toLocaleString()} berries`,
     });
 
   await interaction.editReply({
@@ -317,4 +450,8 @@ async function processPack(
     files: [attachment],
     components: [],
   });
+
+  console.log(
+    `[SHOP] ${interaction.user.id} purchased ${pack.id} and received ${chosen.length} cards.`,
+  );
 }
